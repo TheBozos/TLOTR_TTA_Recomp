@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-11-30
+
 ### Fixed
 - A release unzipped by hand (instead of the launcher's Update button) prepares again: west of UTC, in the hours after a release, its files were dated in the future and the build stopped with "manifest 'build.ninja' still dirty after 100 tries". Unzipped over a game built earlier, the changed files are now compiled again instead of being skipped silently. The first Prepare after updating to this version builds the game again in full, once.
 
