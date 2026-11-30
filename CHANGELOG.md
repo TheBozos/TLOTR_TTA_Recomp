@@ -4,6 +4,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- ReShade (6.8.0, installed beside the game as `opengl32.dll`) now applies its effects to the 3D scene only: colour grades, depth of field or ambient occlusion no longer cover the HUD, the menus or the F2 / F3 panels. `BOZO_RESHADE_AT_PRESENT=1` gives ReShade's usual pass over everything back.
+
 ## [0.1.4] - 2026-11-27
 
 ### Fixed
