@@ -16,7 +16,11 @@ SLUS_*
 *.irx
 *.IMG
 
-# PS2Recomp is a git submodule; local build trees live here
+# The BozoEngine release cmake/bozo_engine.json pins (cmake/bozo_engine_fetch.cmake)
+/BozoEngine/
+/.BozoEngine-unpack/
+
+# Local build trees
 build/
 out/
 cmake-build-*/

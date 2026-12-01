@@ -55,7 +55,10 @@ save states and cheats.
 | The whole campaign played through, from the intro to the end | ⏳ |
 | Linux and macOS builds | ⏳ |
 
-The engine changes TTA needs are merged into BozoEngine's `master`, which the submodule follows.
+TTA builds on a [BozoEngine](https://github.com/TheBozos/BozoEngine) release, pinned by version and SHA-256 in
+`cmake/bozo_engine.json` and fetched into `BozoEngine/` when configuring (`cmake/bozo_engine_fetch.cmake`; a player's
+release carries it in `source\BozoEngine`, so its build stays offline). Engine work that is not released yet is built
+with `-DBOZO_ENGINE_DIR=<a BozoEngine checkout>` (or `tools/tta_build.py --engine`); an engine bump changes the pin.
 
 ✅ works · 🔧 in progress · ⏳ not reached yet
 
@@ -427,7 +430,7 @@ disc (your ISO) ──► scripts/extract_iso.sh ──► game/ (SLUS_210.27, M
 ## Build and run
 
 ```bash
-git clone --recurse-submodules https://github.com/TheBozos/TLOTR_TTA_Recomp.git
+git clone https://github.com/TheBozos/TLOTR_TTA_Recomp.git   # BozoEngine is fetched when configuring
 cd TLOTR_TTA_Recomp
 scripts/extract_iso.sh "/path/to/Lord of the Rings, The - The Third Age (USA).iso"   # disc files -> game/
 scripts/build_runtime.sh                       # recompile + sound driver + runtime -> build/bozo
