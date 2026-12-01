@@ -113,7 +113,7 @@ namespace tta
             mutable bool insideU = false, insideV = false;
             mutable bool uvKnown = false; // insideU / V found (skins: skinEdgeClamp)
             // Its texture, looked up once (textureById goes through two maps keyed by strings).
-            mutable bool textureKnown = false;
+            mutable uint32_t textureKnown = 0; // the textureEpoch() it was looked up at (0: not yet)
             mutable std::shared_ptr<const bozo::render::Texture> textureCache;
         };
 
@@ -986,6 +986,102 @@ namespace tta
             return n == 0 ? base : base ^ (static_cast<uint64_t>(n) * 0xc2b2ae3d27d4eb4full);
         }
 
+        // instanceKey for a node drawn at screen point (x, y) that may be drawn several times a frame: each draw takes
+        // the key of the nearest unclaimed draw of that node the frame before, not of the draw at its rank. By rank, the
+        // battle's selection ring paired with another character's ring whenever the rings' number or order changed, and
+        // the frames between the game's drew it part way between the two: off its character's feet (issue #27, seen at
+        // more than 60 frames a second). A node drawn once keeps its plain key. TTA_KEY_BY_RANK=1 for the old way.
+        uint64_t instanceKeyNear(const uint8_t *rdram, uint64_t base, float x, float y)
+        {
+            static const bool byRank = env("TTA_KEY_BY_RANK") != nullptr;
+            if (byRank)
+                return instanceKey(rdram, base);
+            struct Draw
+            {
+                float x, y;
+                uint64_t key;
+                bool claimed;
+            };
+            static std::unordered_map<uint64_t, std::vector<Draw>> before, now;
+            static uint32_t nowFrame = ~0u;
+            if (frame(rdram) != nowFrame)
+            {
+                before.swap(now);
+                now.clear();
+                nowFrame = frame(rdram);
+            }
+            auto &mine = now[base];
+            if (mine.size() >= 32) // a node drawn this often (foliage): by rank, the matching would cost too much
+            {
+                const uint64_t key = base ^ (static_cast<uint64_t>(mine.size()) * 0xc2b2ae3d27d4eb4full);
+                mine.push_back({x, y, key, true});
+                return key;
+            }
+            const auto taken = [&](uint64_t key)
+            {
+                return std::any_of(mine.begin(), mine.end(), [&](const Draw &d) { return d.key == key; });
+            };
+            uint64_t key = 0;
+            bool found = false;
+            if (auto prev = before.find(base); prev != before.end())
+            {
+                Draw *best = nullptr;
+                float bestDistance = 0.0f;
+                for (Draw &d : prev->second)
+                {
+                    const float distance = (d.x - x) * (d.x - x) + (d.y - y) * (d.y - y);
+                    if (!d.claimed && !taken(d.key) && (!best || distance < bestDistance))
+                    {
+                        best = &d;
+                        bestDistance = distance;
+                    }
+                }
+                if (best)
+                {
+                    best->claimed = true;
+                    key = best->key;
+                    found = true;
+                }
+            }
+            if (!found)
+                for (uint64_t n = 0;; ++n)
+                {
+                    key = n == 0 ? base : base ^ (n * 0xc2b2ae3d27d4eb4full);
+                    if (!taken(key))
+                        break;
+                }
+            mine.push_back({x, y, key, false});
+            return key;
+        }
+
+        // The payload of the resource whose node drawFor draws (its batches' TEX1 lie in it), 0 elsewhere.
+        uint32_t g_drawPayload = 0;
+
+        // A batch's TEX1 as the game set it. On the disc the meshes' TEX1 is 0; the game writes the real one when it loads
+        // them: 0xffffffc00000016c on the ground (MXL 3: three levels below the image, MMAG and MMIN linear, the levels
+        // blended, K -4) and ...160 on the rest (no levels). Without the levels the ground's distant textures were drawn
+        // from the full image, a different texel every frame as the camera moved: the "shuffling" backgrounds of East
+        // Moria, the Gullies and the warg caves (issue #24). The levels go through the renderer's GS LOD (Mipmap::FromQ,
+        // -log2(1/w) 2^L + K). Only with texture smoothing off ("as the console does"); the PC's smoothing keeps its own.
+        // TTA_NO_TEX1=1: as before.
+        void gsTex1(uint64_t tex1, bozo::render::Material &material)
+        {
+            static const bool off = env("TTA_NO_TEX1") != nullptr;
+            if (off || bozo::render::Renderer::instance().textureSmoothing() > 0)
+                return;
+            const uint32_t mxl = static_cast<uint32_t>((tex1 >> 2) & 7u), mmin = static_cast<uint32_t>((tex1 >> 6) & 7u);
+            if (mxl == 0u || mmin < 2u) // one level: what the batch draws already
+                return;
+            auto &mip = material.mipmap;
+            mip.levels = static_cast<uint8_t>(mxl);
+            mip.linearTexel = mmin == 4u || mmin == 5u;
+            mip.linearLevels = mmin == 3u || mmin == 5u;
+            mip.lod = (tex1 & 1u) ? bozo::render::Material::Mipmap::Lod::Fixed : bozo::render::Material::Mipmap::Lod::FromQ;
+            mip.shift = static_cast<uint8_t>((tex1 >> 19) & 3u);
+            const int32_t k = static_cast<int32_t>(static_cast<uint32_t>(tex1 >> 32) << 20) >> 20; // signed 12 bits, 7.4
+            mip.bias = static_cast<float>(k) / 16.0f;
+        }
+
         void drawNode(const uint8_t *rdram, const Mesh &mesh, const Node &node, const float screen[16])
         {
             const Node *source = &node;
@@ -1101,9 +1197,11 @@ namespace tta
                         material.clampU = (value & 3u) == 1u;
                         material.clampV = ((value >> 2) & 3u) == 1u;
                     }
+                    else if (reg == 0xf2 && g_drawPayload) // TEX1, in the payload where the game wrote it at load
+                        gsTex1(read64(rdram, g_drawPayload + static_cast<uint32_t>(value)), material);
                 }
-                // The scene's TEX1 is 0 (nearest): the GS never blends a texture's last texel with its first. The GPU's
-                // bilinear filter does, through REPEAT, half a texel into each edge: Rohan's sky panorama (two 512 x
+                // The edges of a texture drawn within [0, 1]: the GPU's bilinear filter, through REPEAT, mixes in the
+                // opposite edge half a texel deep (gsTex1: the game sets linear filters at load): Rohan's sky panorama (two 512 x
                 // 512 textures whose own edges differ, each matching the other's) showed a light vertical line where
                 // its panels meet. A batch whose coordinates stay within [0, 1] on an axis is clamped there; the
                 // animated ones (types 4 and 5: s / t shifted) keep wrapping.
@@ -1112,11 +1210,10 @@ namespace tta
                     material.clampU = material.clampU || batch.insideU;
                     material.clampV = material.clampV || batch.insideV;
                 }
-                if (!batch.textureKnown)
+                if (batch.textureKnown != textureEpoch())
                 {
-                    if ((batch.prim & 0x10u) && batch.texture)
-                        batch.textureCache = textureById(batch.texture);
-                    batch.textureKnown = true;
+                    batch.textureCache = (batch.prim & 0x10u) && batch.texture ? textureById(batch.texture) : nullptr;
+                    batch.textureKnown = textureEpoch();
                 }
                 const std::shared_ptr<const bozo::render::Texture> &texture = batch.textureCache;
                 material.fog = fogged;
@@ -1179,7 +1276,18 @@ namespace tta
                 const Mesh *m = mesh.get();
                 const auto it = m ? m->byOffset.find(offset) : decltype(m->byOffset)::const_iterator{};
                 if (!m || it == m->byOffset.end())
+                {
                     count(rdram, g_missing);
+                    if (traceLevel() >= 2)
+                    {
+                        static std::set<std::string> seen;
+                        char key[96];
+                        std::snprintf(key, sizeof(key), "%s %u +%x (payload %x bytes)", type.c_str(), index, offset, size);
+                        if (seen.insert(key).second)
+                            std::printf("[tta:3d] without a mesh: %s%s (frame %u)\n", key, m ? ", no node there" : "",
+                                        frame(rdram));
+                    }
+                }
                 else if (it->second.kind == 2 || it->second.kind == 3) // not converted, or skinned (drawSkin)
                 {
                     count(rdram, g_unconverted);
@@ -1217,13 +1325,16 @@ namespace tta
                         if (!listed)
                             return;
                     }
-                    // Its key for frames between the game's: the node in RAM (a placed instance), and its draws so far
-                    // this frame (a node drawn more than once: the selection ring under each character), the node as
-                    // what the alike draws share.
+                    // Its key for frames between the game's: the node in RAM (a placed instance), the node as what the
+                    // alike draws share. A node drawn more than once (the selection ring under each character) takes the
+                    // key of its nearest draw the frame before (instanceKeyNear).
                     const uint64_t base = (1ull << 40) | node;
-                    drawQueue().setKey(instanceKey(rdram, base), base);
+                    const float w = screen[15] != 0.0f ? screen[15] : 1.0f;
+                    drawQueue().setKey(instanceKeyNear(rdram, base, screen[12] / w, screen[13] / w), base);
                     std::memcpy(g_lastMeshScreen, screen, sizeof(screen));
+                    g_drawPayload = record - offset;
                     drawNode(rdram, *m, it->second, screen);
+                    g_drawPayload = 0;
                     drawQueue().setKey(0);
                     count(rdram, g_drawn);
                     // TTA_3D_DUMP_FRAME=<n>: every node drawn in frame n, with its screen bounds (GS pixels, 2048 centre)
@@ -1889,10 +2000,10 @@ namespace tta
                     continue;
                 if (!skinHere && !(batch.prim & 0x8000u))
                 {
-                    if (!batch.textureKnown)
+                    if (batch.textureKnown != textureEpoch())
                     {
                         batch.textureCache = batch.texture ? textureById(batch.texture) : nullptr;
-                        batch.textureKnown = true;
+                        batch.textureKnown = textureEpoch();
                     }
                     const std::shared_ptr<const bozo::render::Texture> &texture = batch.textureCache;
                     bozo::render::Material material;
