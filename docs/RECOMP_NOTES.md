@@ -4,8 +4,8 @@ How the port is brought up, every fix and how it was found, and what remains ope
 
 ## BozoEngine (since 2026-11-09)
 
-The port moved off the PS2Recomp fork onto [BozoEngine](https://github.com/TheBozos/BozoEngine) (submodule
-`BozoEngine/`), as DC, TMB and SC3 did: no PS2 hardware model at any level, every library and kernel call answered
+The port moved off the PS2Recomp fork onto [BozoEngine](https://github.com/TheBozos/BozoEngine) (now
+a pinned release fetched into `BozoEngine/`, `cmake/bozo_engine.json`; a submodule before), as DC, TMB and SC3 did: no PS2 hardware model at any level, every library and kernel call answered
 natively. Everything below this section, from "The disc" on, is the PS2Recomp era, kept for its findings (addresses,
 the game's behaviour); its code is in the history before `8ade037`.
 
