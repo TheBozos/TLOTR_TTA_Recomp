@@ -375,6 +375,12 @@ over the game after two seconds without moving
 The game's own saves (its two memory cards) are in `%APPDATA%\TheBozos\The Third Age\cards`; the settings
 (`video.ini`, `input.ini`, `tta.ini`) in `%APPDATA%\TLOTR_TTA_Recomp`.
 
+**RecompLauncher.** Releases carry a [`recomplauncher.json`](recomplauncher.json), so
+[RecompLauncher](https://recomplauncher.com) can install TLOTR_TTA_Recomp, check your disc, prepare the game with the
+same build (its setup step), show the video settings and widescreen on the game's page and back up the memory cards. A
+game set up there keeps its cards, settings and logs in its own `recompdata` folder (the cards in `recompdata\cards`),
+not in `%APPDATA%`: copy `mc0` from `%APPDATA%\TheBozos\The Third Age\cards` to bring saves from TTA Launcher.
+
 **Cheats:** the Cheats tab of the settings window (F2):
 - **Infinite HP and AP:** battle damage to the party is ignored, instant kills (the Eye of Sauron's Wrath of Sauron)
   fell no one, and health and Action Points are kept full. Anyone knocked out anyway gets up again half a second later. Turn it off for a battle the story means you to lose, such
