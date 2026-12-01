@@ -128,10 +128,15 @@ namespace tta
             std::vector<uint32_t> colours;
             std::vector<Batch> batches;
             mutable int maxBone = -1; // a skinned node's highest bone index (found on first draw)
+            // Mesh version 3: the node's geometry in the payload and the CRC-32 of each 512-byte block of it on the disc.
+            uint32_t geoOffset = 0, geoLength = 0;
+            std::vector<uint32_t> geoBlocks;
         };
 
         struct Mesh
         {
+            std::string path;
+            uint32_t version = 0;
             uint32_t payloadSize = 0;
             std::unordered_map<uint32_t, Node> byOffset; // record offset -> node
             std::unordered_map<uint32_t, uint32_t> offsetByNumber;
@@ -145,9 +150,10 @@ namespace tta
             if (!f)
                 return nullptr;
             auto mesh = std::make_shared<Mesh>();
+            mesh->path = path;
             char magic[4], type[4];
-            uint32_t version = 0, nodes = 0, index = 0;
-            bool ok = std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "TTAM", 4) == 0 && get(f, version) &&
+            uint32_t nodes = 0, index = 0;
+            bool ok = std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "TTAM", 4) == 0 && get(f, mesh->version) &&
                       get(f, nodes) && std::fread(type, 1, 4, f) == 4 && get(f, index) && get(f, mesh->payloadSize);
             for (uint32_t n = 0; ok && n < nodes; ++n)
             {
@@ -155,6 +161,17 @@ namespace tta
                 Node node;
                 ok = get(f, offset) && get(f, node.shader) && get(f, node.kind) && get(f, node.number) &&
                      get(f, batchCount) && get(f, vertexCount) && get(f, node.master);
+                if (ok && mesh->version >= 3)
+                {
+                    uint32_t blocks = 0;
+                    ok = get(f, node.geoOffset) && get(f, node.geoLength) && get(f, blocks) &&
+                         blocks == (node.geoLength + 511) / 512;
+                    if (ok)
+                    {
+                        node.geoBlocks.resize(blocks);
+                        ok = std::fread(node.geoBlocks.data(), 4, blocks, f) == blocks;
+                    }
+                }
                 if (ok && node.shader == 21)
                 {
                     uint16_t instance = 0, group = 0;
@@ -274,43 +291,130 @@ namespace tta
             return ok ? mesh : nullptr;
         }
 
-        // The mesh of a loaded resource: <type>_<index>[_vN].mesh, the variant whose payload size is the resource's.
-        std::shared_ptr<Mesh> meshFor(const std::string &type, uint32_t index, uint32_t size)
+        // CRC-32 (zlib's: reflected, polynomial 0xedb88320) of n bytes of RAM from `address`.
+        uint32_t crc32(const uint8_t *rdram, uint32_t address, uint32_t n)
         {
-            static std::map<std::tuple<std::string, uint32_t, uint32_t>, std::shared_ptr<Mesh>> cache;
+            static const auto table = []
+            {
+                std::array<uint32_t, 256> t{};
+                for (uint32_t i = 0; i < 256; ++i)
+                {
+                    uint32_t c = i;
+                    for (int k = 0; k < 8; ++k)
+                        c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
+                    t[i] = c;
+                }
+                return t;
+            }();
+            uint32_t c = 0xffffffffu;
+            for (uint32_t i = 0; i < n; ++i)
+                c = table[(c ^ rdram[(address + i) & 0x1ffffffu]) & 0xffu] ^ (c >> 8);
+            return c ^ 0xffffffffu;
+        }
+
+        // How many 512-byte blocks of mesh m's geometry the resource whose payload is in RAM at `payload` still has as
+        // they were on the disc (the game patches a few bytes of the geometry when it creates the object).
+        uint32_t geometryScore(const uint8_t *rdram, const Mesh &m, uint32_t payload)
+        {
+            uint32_t score = 0;
+            for (const auto &[offset, node] : m.byOffset)
+                for (uint32_t b = 0; b < node.geoBlocks.size(); ++b)
+                {
+                    const uint32_t at = b * 512, n = std::min<uint32_t>(512, node.geoLength - at);
+                    if (crc32(rdram, payload + node.geoOffset + at, n) == node.geoBlocks[b])
+                        ++score;
+                }
+            return score;
+        }
+
+        // The mesh of a loaded resource: <type>_<index>[_vN].mesh, the variant whose payload size is the resource's.
+        // `record` is the drawn node's record in RAM, at `offset` into the resource's payload.
+        // Every level reuses the same indices, and different payloads can share an index and a size: Helm's Deep's
+        // villager's upper body and a lower body of the East Emnet Gullies are both (scbm, 70490), 5760 bytes, and
+        // the first file found was drawn in both (issue #29; 23 such skins and 228 static meshes on the disc). Those
+        // variants are told apart by their geometry (tools/tta_meshes.py, mesh version 3: the CRC-32 of each 512-byte block of each node's geometry, the variant
+        // with the most blocks as in RAM), once
+        // per resource in memory and again when it is loaded again or a save state is (resourceLoad).
+        std::shared_ptr<Mesh> meshFor(const uint8_t *rdram, const std::string &type, uint32_t index, uint32_t size,
+                                      uint32_t record, uint32_t offset)
+        {
+            struct Pick
+            {
+                uint32_t generation = 0;
+                std::shared_ptr<Mesh> mesh;
+            };
+            struct Candidates
+            {
+                std::vector<std::shared_ptr<Mesh>> meshes;     // the variants with this payload size, in file order
+                std::unordered_map<uint32_t, Pick> byPayload; // several: the one picked for the payload at an address
+            };
+            static std::map<std::tuple<std::string, uint32_t, uint32_t>, Candidates> cache;
             // The scene draws a mesh's nodes one after another: the last answer first.
             static std::string lastType;
             static uint32_t lastIndex = 0, lastSize = 0;
-            static std::shared_ptr<Mesh> last;
-            static bool lastValid = false;
-            if (lastValid && index == lastIndex && size == lastSize && type == lastType)
-                return last;
-            const auto key = std::make_tuple(type, index, size);
-            if (auto it = cache.find(key); it != cache.end())
+            static Candidates *last = nullptr;
+            Candidates *c = nullptr;
+            if (last && index == lastIndex && size == lastSize && type == lastType)
+                c = last;
+            else
             {
-                lastType = type, lastIndex = index, lastSize = size, last = it->second, lastValid = true;
-                return it->second;
-            }
-            std::string name = type;
-            while (!name.empty() && name.back() == ' ')
-                name.pop_back();
-            std::shared_ptr<Mesh> found;
-            for (int v = 0; v < 64 && !found; ++v)
-            {
-                const std::string path = meshDir() + "/" + name + "_" + std::to_string(index) +
-                                         (v ? "_v" + std::to_string(v) : std::string()) + ".mesh";
-                std::shared_ptr<Mesh> m = loadMesh(path);
-                if (!m)
+                const auto key = std::make_tuple(type, index, size);
+                auto it = cache.find(key);
+                if (it == cache.end())
                 {
-                    if (v > 0)
-                        break;
-                    continue;
+                    std::string name = type;
+                    while (!name.empty() && name.back() == ' ')
+                        name.pop_back();
+                    Candidates found;
+                    for (int v = 0; v < 64; ++v)
+                    {
+                        const std::string path = meshDir() + "/" + name + "_" + std::to_string(index) +
+                                                 (v ? "_v" + std::to_string(v) : std::string()) + ".mesh";
+                        std::shared_ptr<Mesh> m = loadMesh(path);
+                        if (!m)
+                        {
+                            if (v > 0)
+                                break;
+                            continue;
+                        }
+                        if (m->payloadSize == size)
+                            found.meshes.push_back(std::move(m));
+                    }
+                    it = cache.emplace(key, std::move(found)).first;
                 }
-                if (m->payloadSize == size)
-                    found = m;
+                c = &it->second;
+                lastType = type, lastIndex = index, lastSize = size, last = c;
             }
-            cache[key] = found;
-            return found;
+            if (c->meshes.empty())
+                return nullptr;
+            if (c->meshes.size() < 2 || c->meshes.front()->version < 3)
+                return c->meshes.front();
+            const uint32_t payload = record - offset, generation = resourceLoad(record - offset);
+            Pick &pick = c->byPayload[payload];
+            if (pick.mesh && pick.generation == generation)
+                return pick.mesh;
+            pick.generation = generation;
+            pick.mesh = nullptr;
+            // The variant with the most blocks as in RAM; a tie with none better: the first one, as before.
+            uint32_t best = 0, second = 0;
+            std::string scores;
+            static const bool trace = env("TTA_MESH_PICK") != nullptr;
+            for (const auto &m : c->meshes)
+            {
+                const uint32_t score = geometryScore(rdram, *m, payload);
+                if (trace)
+                    scores += " " + std::to_string(score);
+                if (score > best)
+                    second = best, best = score, pick.mesh = m;
+                else if (score > second)
+                    second = score;
+            }
+            if (best == second)
+                pick.mesh = c->meshes.front();
+            if (trace)
+                std::printf("[tta:mesh] %s %u (%u bytes) at %x: %s (blocks matching:%s)\n", type.c_str(), index, size,
+                            payload, pick.mesh->path.c_str(), scores.c_str());
+            return pick.mesh;
         }
 
         // ---- Drawing -----------------------------------------------------------------------------------------------
@@ -1070,7 +1174,7 @@ namespace tta
                 std::string type;
                 uint32_t index = 0, offset = 0, size = 0;
                 const std::shared_ptr<Mesh> mesh = resourceAt(record, type, index, offset, size)
-                                                       ? meshFor(type, index, size)
+                                                       ? meshFor(rdram, type, index, size, record, offset)
                                                        : nullptr;
                 const Mesh *m = mesh.get();
                 const auto it = m ? m->byOffset.find(offset) : decltype(m->byOffset)::const_iterator{};
@@ -1474,7 +1578,7 @@ namespace tta
             uint32_t index = 0, offset = 0, size = 0;
             if (!resourceAt(record, type, index, offset, size))
                 return;
-            const std::shared_ptr<Mesh> mesh = meshFor(type, index, size);
+            const std::shared_ptr<Mesh> mesh = meshFor(rdram, type, index, size, record, offset);
             if (!mesh)
                 return;
             const auto it = mesh->byOffset.find(offset);
@@ -3788,7 +3892,7 @@ namespace tta
                         uint32_t index = 0, offset = 0, size = 0;
                         const uint32_t rec = read32(rdram, ctx->r[4].uw[0] - 0x28);
                         const bool ok = resourceAt(rec, type, index, offset, size);
-                        const auto mesh = ok ? meshFor(type, index, size) : nullptr;
+                        const auto mesh = ok ? meshFor(rdram, type, index, size, rec, offset) : nullptr;
                         const auto it = mesh ? mesh->byOffset.find(offset) : decltype(mesh->byOffset)::const_iterator{};
                         const uint32_t g = read32(rdram, 0x403a60);
                         std::printf("[tta:t18] node %s %u +%x mesh %d kind %d G %x fade %x bones %x W %x\n", type.c_str(), index, offset,

@@ -57,10 +57,15 @@ resources whose packets differ); adding the record's bounding sphere (record +0x
 through runtime node+0) makes every key unique on the disc. index.txt carries the payload size.
 
 Output: one file per resource <type>_<index>[_v<n>].mesh and index.txt. File layout (little endian):
-    header : 'TTAM' u32 version (2), u32 node count, char[4] type, u32 index, u32 payload size
+    header : 'TTAM' u32 version (3), u32 node count, char[4] type, u32 index, u32 payload size
     node   : u32 record offset, i8 shader type, u8 kind (0 own batches, 1 type-21 instance of
              another node's batches, 2 not converted, 3 skinned), u16 node#, u32 batch count (all
-             sections), u32 vertex count, u32 master node# (kind 1, else 0xffffffff),
+             sections), u32 vertex count, u32 master node# (kind 1, else 0xffffffff), version 3: the
+             node's geometry {u32 offset in the payload, u32 length, u32 block count, the CRC-32 (zlib's) of each
+             512-byte block of it, the last one shorter} (0, 0, 0 without one): the runtime tells apart the variants
+             of one (type, index, payload size) by the blocks that match the payload in RAM (issue #29; the records'
+             bounding spheres do not, a skin's is a placeholder, and the game patches a few bytes of the geometry
+             when it creates the object, so a CRC of the whole would not match),
              if shader type 21: 16 f32 matrix, u16 instance#, u16 group, u32 +0x4c word, 256 u32 colours
              then the batches; kind 3 instead: u32 section count, per section {u32 section index
              (its bit in the visibility mask G+0x280), u32 batch count, batches}
@@ -86,13 +91,14 @@ import os
 import struct
 import sys
 import time
+import zlib
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tta_textures as tex  # noqa: E402  (SCP container parser)
 
 MESH_TYPES = ('ter ', 'Cobj', 'scbm')
-VERSION = 2
+VERSION = 3
 
 # ----------------------------------------------------------------------------------------
 # LLObj node tree (0x2173d8 / 0x217520)
@@ -125,7 +131,10 @@ def walk_nodes(p):
         if gsz:
             size = struct.unpack_from('<I', p, cur + 4)[0]
             n['geo'], n['geo_end'] = cur + 0x80, cur + 8 + size
+            g = p[n['geo']:n['geo_end']]
+            n['fingerprint'] = (n['geo'], len(g), [zlib.crc32(g[i:i + 512]) for i in range(0, len(g), 512)])
             cur += 8 + size
+        n.setdefault('fingerprint', (0, 0, []))
         nodes.append(n)
         if nch:
             stack.append(nch)
@@ -874,6 +883,8 @@ def pack_resource(rtype, idx, payload_size, nodes):
         nv = sum(len(bt['verts']) for bt in n['batches'])
         out += struct.pack('<IbBHIII', n['rec'], n['stype'], n['kind'], n['num'], len(n['batches']), nv,
                            0xffffffff if n['master'] is None else n['master'])
+        geo, glen, blocks = n['fingerprint']
+        out += struct.pack('<III%dI' % len(blocks), geo, glen, len(blocks), *blocks)
         if n['stype'] == 21:
             if n['t21']:
                 m, inst, grp, w4c, cols = n['t21']
