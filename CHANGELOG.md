@@ -7,6 +7,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 ### Changed
 - BozoEngine now comes from its releases instead of a git submodule. `cmake/bozo_engine.json` pins a release by version and SHA-256 (0.7.0), and configuring fetches it into `BozoEngine/` (`cmake/bozo_engine_fetch.cmake`, the scheme TMB_Recomp and SoulCaliburIII_Recomp use). A player's release still carries the engine's source in `source\BozoEngine` and builds offline; `release.ini` now records `engine_version`. To work on the engine and TTA together, point `BOZO_ENGINE_DIR` (or `tools/tta_build.py --engine`) at a BozoEngine checkout.
 
+### Fixed
+- The women of Helm's Deep have their upper bodies again (#29). Each region reuses the same model numbers, and when two regions' models also had the same size, the game drew the first one converted: the villagers wore a lower body from the East Emnet Gullies. Models are now told apart by their contents, which affects 23 character pieces and weapons and 228 pieces of scenery across the game.
+
 ## [0.1.6] - 2026-11-30
 
 ### Fixed

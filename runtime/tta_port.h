@@ -36,6 +36,10 @@ namespace tta
     bool resourceAt(uint32_t address, std::string &type, uint32_t &index, uint32_t &offset);
     // The same with the resource's payload size (the unpacked size its header gives).
     bool resourceAt(uint32_t address, std::string &type, uint32_t &index, uint32_t &offset, uint32_t &size);
+    // The number of the load that put the resource whose payload starts at `payload` in memory (a new one at every
+    // resource load, and for all of them after a save state is loaded): what was found in its memory before still
+    // holds while it stays the same.
+    uint32_t resourceLoad(uint32_t payload);
 
     // A converted texture by its 64-bit id (tta_2d.cpp: the offline pack, tools/tta_textures.py); null if none.
     std::shared_ptr<const bozo::render::Texture> textureById(uint64_t id);

@@ -171,6 +171,9 @@ namespace tta
             uint32_t index;
         };
         std::map<uint32_t, Resource> g_resources; // by payload start
+        // Each resource's load, numbered (not in save states: a state loaded starts them all again from a new number).
+        uint32_t g_loads = 1, g_stateLoad = 1;
+        std::unordered_map<uint32_t, uint32_t> g_loadOf; // payload start -> its load's number
 
         void loadResource(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
@@ -185,6 +188,7 @@ namespace tta
             while (it != g_resources.end() && it->first < payload + size)
                 it = g_resources.erase(it);
             g_resources[payload] = {payload + size, name, read32(rdram, res + 0x20)};
+            g_loadOf[payload] = ++g_loads;
             if (traceLevel() >= 4 || env("TTA_RES_TRACE"))
                 std::printf("[tta:res] frame %u: %s %u at %x, %x bytes\n", frame(rdram), name, read32(rdram, res + 0x20),
                             payload, size);
@@ -1343,9 +1347,20 @@ namespace tta
         registry.registerFunction(0x218fb8, strip);
     }
 
+    uint32_t resourceLoad(uint32_t payload)
+    {
+        const auto it = g_loadOf.find(payload);
+        return it == g_loadOf.end() ? g_stateLoad : it->second;
+    }
+
     void twoDState(bozo::state::Archive &a)
     {
         bozo::state::fields(a, g_resources);
+        if (a.loading())
+        {
+            g_loadOf.clear();
+            g_stateLoad = ++g_loads;
+        }
         std::map<std::pair<uint32_t, uint32_t>, PlacedFile> placed;
         if (!a.loading())
             for (const auto &[at, p] : g_placed)
