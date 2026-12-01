@@ -207,6 +207,14 @@ int main(int argc, char **argv)
     // TTA_DETERMINISTIC runs do not read it.
     const std::filesystem::path portSettings = bozo::app::userDirectory() / "tta.ini";
     const bool played = window && options.padScript.empty() && !std::getenv("TTA_DETERMINISTIC");
+#ifdef TTA_WITH_WINDOW
+    // A played game's output also goes into <user folder>/logs/<name>.log (TTA Launcher's logs, RecompLauncher's Logs:
+    // {data}/logs), its console or pipe still getting it; scripted and deterministic runs (tests, captures) write none.
+    // A crash writes <user folder>/crashes/crash-<time>.txt.
+    if (played)
+        bozo::app::startLogging();
+    bozo::app::installCrashHandler();
+#endif
     if (played)
     {
         std::ifstream file(portSettings);
