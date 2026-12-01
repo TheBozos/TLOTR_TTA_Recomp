@@ -82,7 +82,8 @@ Output: one file per resource <type>_<index>[_v<n>].mesh and index.txt. File lay
              | IIP<<3 | TME<<4 | FGE<<5 | ABE<<6 | AA1<<7 | FST<<8 | CTXT<<9 | FIX<<10), u8 colour
              mode (0 RGBA, 1 index into the node's colour table, 2 RGBA animated: shader type 4), u8
              register count, u32 vertex count, registers {u8 GS register, 7 pad, u64 value} (this batch's own
-             A+D writes), vertices {f32 x, y, z, f32 s, t, u32 colour, u8 adc, 3 pad} (28 bytes); colour mode 2
+             A+D writes; pseudo-registers 0xf0 / 0xf1 the shader-5 parameter, 0xf2 the payload offset of the
+             TEX1 write before it, which the game fills in at load), vertices {f32 x, y, z, f32 s, t, u32 colour, u8 adc, 3 pad} (28 bytes); colour mode 2
              then per vertex {i16 delta[4], u8 weight index, 3 pad} (static_batches: type 4's fourth array)
 """
 import argparse
@@ -193,6 +194,7 @@ class Batch:
     def __init__(self):
         self.mem = {}      # qword addr -> [x, y, z, w] u32
         self.writer = {}   # qword addr -> Unpack
+        self.src = {}      # qword addr -> its offset in the payload (a plain V4-32 unpack's copy), else absent
 
 
 def vif_batches(p, a, e, warn):
@@ -245,6 +247,10 @@ def vif_batches(p, a, e, warn):
                     outv.append(x)
                 b.mem[addr] = outv
                 b.writer[addr] = u
+                if vt == 12 and not masked and mode == 0:
+                    b.src[addr] = a + i * 16
+                else:
+                    b.src.pop(addr, None)
             a += size
         elif cmd == 0x01:
             cl, wl = imm & 0xff, imm >> 8
@@ -350,6 +356,11 @@ def read_tags(b, warn, at=0):
                     warn('A+D data missing')
                     break
                 pending.append((q[2] & 0xff, q[0] | (q[1] << 32)))
+                # TEX1: 0 on the disc, the game writes the real one into the payload when it loads the mesh (mip levels,
+                # filters, LOD: 0xffffffc00000016c on Rohan's ground). Its place, as pseudo-register 0xf2, for the
+                # runtime to read it there (issue #24).
+                if (q[2] & 0xff) == 0x14 and (at + 1 + i) in b.src:
+                    pending.append((0xf2, b.src[at + 1 + i]))
             at += 1 + nloop
             if eop:
                 return

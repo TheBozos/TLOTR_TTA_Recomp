@@ -41,8 +41,11 @@ namespace tta
     // holds while it stays the same.
     uint32_t resourceLoad(uint32_t payload);
 
-    // A converted texture by its 64-bit id (tta_2d.cpp: the offline pack, tools/tta_textures.py); null if none.
+    // A converted texture by its 64-bit id (tta_2d.cpp: the offline pack, tools/tta_textures.py); null if none. An id
+    // converted to several files (levels reuse ids for their own images) gives the one in the texture resource loaded
+    // last; textureEpoch() changes whenever that choice does, so a texture looked up once can be looked up again.
     std::shared_ptr<const bozo::render::Texture> textureById(uint64_t id);
+    uint32_t textureEpoch();
     // The converted texture the game uploaded at (TBP0, PSM) (tta_2d.cpp tracks the uploads at 0x219ca8); null if none.
     std::shared_ptr<const bozo::render::Texture> textureAtPlace(uint32_t tbp0, uint32_t psm);
     // The frame buffer the scene is being drawn into (FBP 0 or 0x70), as the 3D draws see it: tta_2d.cpp's screen

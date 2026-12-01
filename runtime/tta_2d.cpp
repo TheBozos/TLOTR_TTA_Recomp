@@ -89,6 +89,13 @@ namespace tta
         {
             std::unordered_map<uint64_t, std::string> byId;
             std::map<std::tuple<std::string, uint32_t, uint32_t, uint32_t>, std::string> byPlace;
+            // The ids converted to more than one file, by level (its SCP's name, "E02C03"): id -> the file that level's
+            // texture sets hold, the one most of them do when they differ. Levels reuse ids for their own images: Rohan's
+            // two sky panels have Eregion's sky's ids (issue #28).
+            std::unordered_map<std::string, std::unordered_map<uint64_t, std::string>> byLevel;
+            // The same ids by resource ("E03C02", "txfe", 111): its file in that resource. A level's own texture sets also
+            // differ (Minas Tirith's troll captain and its other trolls), so the set the game loaded last decides.
+            std::map<std::tuple<std::string, std::string, uint32_t>, std::vector<std::pair<uint64_t, std::string>>> byResource;
         };
 
         const Index &index()
@@ -103,6 +110,13 @@ namespace tta
                     return i;
                 }
                 char line[512];
+                // id -> (level, file) of each record holding it, and its resource
+                struct Where
+                {
+                    std::string level, file, type;
+                    uint32_t index;
+                };
+                std::unordered_map<uint64_t, std::vector<Where>> files;
                 while (std::fgets(line, sizeof(line), f))
                 {
                     if (line[0] == '#')
@@ -123,8 +137,35 @@ namespace tta
                                                       static_cast<uint32_t>(std::strtoul(offset, nullptr, 16)),
                                                       static_cast<uint32_t>(std::atoi(record))),
                                       file);
+                    // The level: the SCP's name before ".SCP/" (".../E02C03.SCP/(txfe,101)" -> "E02C03").
+                    const std::string path = where;
+                    const size_t scp = path.find(".SCP/");
+                    if (scp != std::string::npos)
+                    {
+                        const size_t slash = path.rfind('/', scp);
+                        files[std::strtoull(id, nullptr, 16)].push_back(
+                            {path.substr(slash == std::string::npos ? 0 : slash + 1, scp - (slash == std::string::npos ? 0 : slash + 1)),
+                             file, type, static_cast<uint32_t>(resourceIndex)});
+                    }
                 }
                 std::fclose(f);
+                for (const auto &[id, where] : files)
+                {
+                    if (std::all_of(where.begin(), where.end(), [&](const Where &w) { return w.file == where[0].file; }))
+                        continue;
+                    std::map<std::string, std::map<std::string, int>> counts; // level -> file -> records
+                    for (const Where &w : where)
+                    {
+                        ++counts[w.level][w.file];
+                        i.byResource[{w.level, w.type, w.index}].push_back({id, w.file});
+                    }
+                    for (const auto &[level, byFile] : counts)
+                    {
+                        const auto most = std::max_element(byFile.begin(), byFile.end(),
+                                                           [](const auto &a, const auto &b) { return a.second < b.second; });
+                        i.byLevel[level][id] = most->first;
+                    }
+                }
                 return i;
             }();
             return idx;
@@ -175,6 +216,59 @@ namespace tta
         uint32_t g_loads = 1, g_stateLoad = 1;
         std::unordered_map<uint32_t, uint32_t> g_loadOf; // payload start -> its load's number
 
+        // The level being played (the map index at 0x35bd0c, tta_debug.cpp's table): textureById takes an id's file from
+        // its texture sets. g_textureEpoch changes with it (the 3D batches look their texture up again then).
+        const std::unordered_map<uint64_t, std::string> *g_levelVariants = nullptr;
+        uint32_t g_mapIndex = ~0u, g_textureEpoch = 1;
+        const char *g_levelName = nullptr;
+        // Ids with variants -> the file of the texture set loaded last that holds them (loadResource): before the level's.
+        std::unordered_map<uint64_t, std::string> g_loadedVariants;
+        bool g_variantsFromResources = false; // a state was loaded: variantsFromResources at the next level noted
+        void variantsFromResources();
+
+        void noteLevel(const uint8_t *rdram)
+        {
+            const uint32_t map = read32(rdram, 0x35bd0c);
+            if (map == g_mapIndex)
+                return;
+            g_mapIndex = map;
+            ++g_textureEpoch;
+            static const char *const kLevels[14] = {"E98C03", "E98C02", "E01C01", "E01C02", "E01C04", "E02C01", "E99C01",
+                                                    "E02C03", "E02C04", "E02C05", "E03C01", "E03C02", "E03C03", "E03C04"};
+            static const bool firstOnly = env("TTA_TEXTURE_FIRST_VARIANT") != nullptr; // as before #28, to compare
+            const Index &idx = index();
+            g_levelName = map < 14 && !firstOnly ? kLevels[map] : nullptr;
+            const auto at = g_levelName ? idx.byLevel.find(g_levelName) : idx.byLevel.end();
+            g_levelVariants = at == idx.byLevel.end() ? nullptr : &at->second;
+            if (g_variantsFromResources)
+                variantsFromResources();
+        }
+
+        // A texture set loaded (txf*): its ids' files, for those ids that have variants.
+        void noteTextureSet(const char *type, uint32_t resourceIndex)
+        {
+            if (!g_levelName || std::strncmp(type, "txf", 3) != 0)
+                return;
+            const Index &idx = index();
+            const auto it = idx.byResource.find({g_levelName, type, resourceIndex});
+            if (it == idx.byResource.end())
+                return;
+            for (const auto &[id, file] : it->second)
+                g_loadedVariants[id] = file;
+            ++g_textureEpoch;
+            if (traceLevel() >= 2)
+                std::printf("[tta:2d] %s (%s,%u): %zu ids with variants\n", g_levelName, type, resourceIndex, it->second.size());
+        }
+
+        // After a state is loaded, the texture sets in memory again, in the order they lie (their loads' order is lost).
+        void variantsFromResources()
+        {
+            g_variantsFromResources = false;
+            g_loadedVariants.clear();
+            for (const auto &[at, r] : g_resources)
+                noteTextureSet(r.type.c_str(), r.index);
+        }
+
         void loadResource(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0], res = ctx->r[4].uw[0];
@@ -189,6 +283,8 @@ namespace tta
                 it = g_resources.erase(it);
             g_resources[payload] = {payload + size, name, read32(rdram, res + 0x20)};
             g_loadOf[payload] = ++g_loads;
+            noteLevel(rdram);
+            noteTextureSet(name, read32(rdram, res + 0x20));
             if (traceLevel() >= 4 || env("TTA_RES_TRACE"))
                 std::printf("[tta:res] frame %u: %s %u at %x, %x bytes\n", frame(rdram), name, read32(rdram, res + 0x20),
                             payload, size);
@@ -359,6 +455,7 @@ namespace tta
         {
             const uint32_t ra = ctx->r[31].uw[0], group = ctx->r[4].uw[0];
             func_0x219ca8(rdram, ctx, rt);
+            noteLevel(rdram);
             const uint32_t records = read32(rdram, group + 0x20), count = read16(rdram, group + 0x12);
             // The resource holding the group (the loading screen's is in the executable: none).
             const Resource *resource = nullptr;
@@ -1315,10 +1412,17 @@ namespace tta
 
     std::shared_ptr<const bozo::render::Texture> textureById(uint64_t id)
     {
+        if (auto loaded = g_loadedVariants.find(id); loaded != g_loadedVariants.end())
+            return texture(loaded->second);
+        if (g_levelVariants)
+            if (auto own = g_levelVariants->find(id); own != g_levelVariants->end())
+                return texture(own->second);
         const Index &idx = index();
         auto it = idx.byId.find(id);
         return it == idx.byId.end() ? nullptr : texture(it->second);
     }
+
+    uint32_t textureEpoch() { return g_textureEpoch; }
 
     void noteSceneFbp(uint32_t fbp) { g_frameFbp = fbp; }
 
@@ -1360,6 +1464,8 @@ namespace tta
         {
             g_loadOf.clear();
             g_stateLoad = ++g_loads;
+            g_mapIndex = ~0u; // the level again at the next upload or load (noteLevel)
+            g_variantsFromResources = true;
         }
         std::map<std::pair<uint32_t, uint32_t>, PlacedFile> placed;
         if (!a.loading())
