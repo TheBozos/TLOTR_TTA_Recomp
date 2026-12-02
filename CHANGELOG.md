@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-02
+
 ### Added
 - RecompLauncher support: releases carry a `recomplauncher.json`. RecompLauncher checks the disc against the USA dump, prepares the game with the release's own build, starts it, shows the video settings (display mode, widescreen, frame rate, render scale, anti-aliasing, texture smoothing, skippable logos) on the game's page and backs up the memory cards. A game set up there keeps its cards, settings and logs in its `recompdata` folder.
 - Preparing again without a disc image uses the one the earlier preparation kept in the game folder, so an update can be built after the original image was deleted.
