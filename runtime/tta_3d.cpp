@@ -115,6 +115,7 @@ namespace tta
             // Its texture, looked up once (textureById goes through two maps keyed by strings).
             mutable uint32_t textureKnown = 0; // the textureEpoch() it was looked up at (0: not yet)
             mutable std::shared_ptr<const bozo::render::Texture> textureCache;
+            mutable bool textureSolid = false; // no texel of it is cut out (alpha below 0x80): distantLevels
         };
 
         struct Node
@@ -1082,6 +1083,37 @@ namespace tta
             mip.bias = static_cast<float>(k) / 16.0f;
         }
 
+        // Scenery the game loads without levels (TEX1 ...160: MXL 0), most of Rohan's ground, its hills and walls among it:
+        // the GS drew the full image at every distance, and so did the port: the far texels of such a texture changed
+        // from frame to frame as the camera moved, the shimmer issue #24 still saw
+        // at Rohan's bridge after gsTex1 gave the ground of Moria and the Gullies its levels. A solid texture (no texel
+        // cut out) drawn without levels of the game's gets the GPU's own, blended, chosen by the distance as the GS
+        // chooses the ground's (Lod::FromQ, -log2(1/w) + K). By the screen footprint instead (texture smoothing's
+        // trilinear, without its anisotropy) the ground at a slant blurred long before it was far: the forest battle's
+        // pebbles came out flat. K -5, one level later than the game's own ground (-4): on Rohan's far hill the shimmer
+        // between frames falls from 11.5 to 6.3 (aligned frame differences; 4.9 at -4, but the hill went flat), and
+        // the near ground keeps every texel. TTA_DISTANT_K sets K. Cut-out textures (leaves, grass) keep the full
+        // image: their levels would thin out with the distance. Texture smoothing on already gives every draw levels.
+        // TTA_NO_DISTANT_LEVELS=1: as before.
+        void distantLevels(bozo::render::Material &material)
+        {
+            static const bool off = env("TTA_NO_DISTANT_LEVELS") != nullptr;
+            auto &mip = material.mipmap;
+            if (off || mip.levels != 0u || bozo::render::Renderer::instance().textureSmoothing() > 0)
+                return;
+            mip.levels = 15; // down to 1 x 1: sampleLevels keeps those the texture has
+            mip.linearTexel = true;
+            mip.linearLevels = true;
+            mip.lod = bozo::render::Material::Mipmap::Lod::FromQ;
+            mip.shift = 0;
+            static const float k = []
+            {
+                const char *e = env("TTA_DISTANT_K");
+                return e && *e ? static_cast<float>(std::atof(e)) : -5.0f;
+            }();
+            mip.bias = k;
+        }
+
         void drawNode(const uint8_t *rdram, const Mesh &mesh, const Node &node, const float screen[16])
         {
             const Node *source = &node;
@@ -1214,8 +1246,12 @@ namespace tta
                 {
                     batch.textureCache = (batch.prim & 0x10u) && batch.texture ? textureById(batch.texture) : nullptr;
                     batch.textureKnown = textureEpoch();
+                    const auto &t = batch.textureCache;
+                    batch.textureSolid = t && std::all_of(t->rgba.begin(), t->rgba.end(), [](uint32_t p) { return (p >> 24) >= 0x80u; });
                 }
                 const std::shared_ptr<const bozo::render::Texture> &texture = batch.textureCache;
+                if (texture && batch.textureSolid)
+                    distantLevels(material);
                 material.fog = fogged;
                 material.fogColour = fogColour;
                 material.textured = texture != nullptr;
@@ -1951,6 +1987,14 @@ namespace tta
                 std::printf("[tta:skin] model %.4g %.4g %.4g world %.4g %.4g %.4g screen %.4g %.4g (w %.4g)\n", bp[0], bp[1],
                             bp[2], wp[0], wp[1], wp[2], sp[0] / sp[3], sp[1] / sp[3], sp[3]);
             }
+            // A character drawn after EA Apt's draws of the frame: the menus' model (Equip, Stats), rendered between the
+            // menu's backdrop layers and its panels. In the overlay those layers covered him: the equip screen's left
+            // half stayed empty. What Apt drew so far goes into the 3D frame's list under him, as for the battles'
+            // opening glows (tta_2d.cpp, hudIntoFrame); the panels after him stay the overlay. TTA_MENU_MODEL_UNDER=1
+            // for the old way.
+            static const bool modelUnder = env("TTA_MENU_MODEL_UNDER") != nullptr;
+            if (g_overlayHeld && !modelUnder)
+                hudIntoFrame();
             // Kept between calls (the game thread only): their storage is reused, not allocated per draw.
             static std::vector<bozo::render::Vertex> skinned, triangles;
             float extentMin[3] = {1e30f, 1e30f, 1e30f}, extentMax[3] = {-1e30f, -1e30f, -1e30f};
