@@ -6,6 +6,7 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ### Fixed
 - The Equip and Stats screens show the chosen character again. The menu's backdrop, drawn before the character, covered them, and the left half of those screens stayed empty.
+- Distant scenery no longer shimmers as the camera moves in Rohan and the other places whose ground the game loads without smaller copies of its textures (#24). 0.1.7 used the game's own smaller copies, which only some places have; the rest now get copies made by the graphics card, chosen by distance as the console chooses the game's. Leaves and grass keep their full image. With "Texture smoothing" on, nothing changes.
 
 ## [0.1.7] - 2026-12-02
 
