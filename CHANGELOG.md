@@ -4,6 +4,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed
+- The Equip and Stats screens show the chosen character again. The menu's backdrop, drawn before the character, covered them, and the left half of those screens stayed empty.
+
 ## [0.1.7] - 2026-12-02
 
 ### Added

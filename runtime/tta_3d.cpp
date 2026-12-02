@@ -1951,6 +1951,14 @@ namespace tta
                 std::printf("[tta:skin] model %.4g %.4g %.4g world %.4g %.4g %.4g screen %.4g %.4g (w %.4g)\n", bp[0], bp[1],
                             bp[2], wp[0], wp[1], wp[2], sp[0] / sp[3], sp[1] / sp[3], sp[3]);
             }
+            // A character drawn after EA Apt's draws of the frame: the menus' model (Equip, Stats), rendered between the
+            // menu's backdrop layers and its panels. In the overlay those layers covered him: the equip screen's left
+            // half stayed empty. What Apt drew so far goes into the 3D frame's list under him, as for the battles'
+            // opening glows (tta_2d.cpp, hudIntoFrame); the panels after him stay the overlay. TTA_MENU_MODEL_UNDER=1
+            // for the old way.
+            static const bool modelUnder = env("TTA_MENU_MODEL_UNDER") != nullptr;
+            if (g_overlayHeld && !modelUnder)
+                hudIntoFrame();
             // Kept between calls (the game thread only): their storage is reused, not allocated per draw.
             static std::vector<bozo::render::Vertex> skinned, triangles;
             float extentMin[3] = {1e30f, 1e30f, 1e30f}, extentMax[3] = {-1e30f, -1e30f, -1e30f};
