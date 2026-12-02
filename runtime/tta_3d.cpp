@@ -3251,13 +3251,17 @@ namespace tta
                     const float px = f(0);
                     std::memcpy(&bits, &px, 4);
                     const float random = 1.0f + static_cast<float>(bits & 0x7fffffu) / 8388608.0f;
-                    const float jitter = std::nearbyint(random * 2048.0f) - random * 2048.0f;
+                    // The microcode rounds by adding and taking away 1.5 x 2^23 (0x0f2 .. 0x0f5, 0x0fe .. 0x108). VU1 rounds every
+                    // result toward zero, so that gives floor, not the nearest: rounded to the nearest, each row of frames
+                    // started halfway through its third and played 3, 4, 1, 2, the swirl in the Scenes menu's palantir
+                    // jumping back once a row and its frames' bright bands flashing across the ball (issue #25).
+                    const float jitter = std::floor(random * 2048.0f) - random * 2048.0f;
                     const float atlasAge = age - jitter * c(24, 3);
                     float u0 = 0.0f, v0 = 0.0f;
                     for (int k = 0; k < 2; ++k)
                     {
-                        const float x = c(31, k) * atlasAge, frac = std::nearbyint(x) - x;
-                        (k ? v0 : u0) = std::nearbyint(-c(32, k) * frac) * c(32, 2 + k);
+                        const float x = c(31, k) * atlasAge, frac = std::floor(x) - x;
+                        (k ? v0 : u0) = std::floor(-c(32, k) * frac) * c(32, 2 + k);
                     }
                     float du = c(32, 2);
                     const float dv = c(32, 3);
@@ -3345,9 +3349,12 @@ namespace tta
                             for (int k = 0; k < 4; ++k)
                                 sum[k] += (v.rgba >> (k * 8)) & 0xffu;
                         const double n = static_cast<double>(triangles.size());
-                        std::printf("[tta:palantir] frame %u S %x id %llx: %zu quads, rgba %.0f %.0f %.0f %.0f, strength %.3f (+a4 %g)\n",
+                        std::printf("[tta:palantir] frame %u S %x id %llx: %zu quads, rgba %.0f %.0f %.0f %.0f, strength %.3f (+a4 %g)",
                                     frame(rdram), s, static_cast<unsigned long long>(id), triangles.size() / 6, sum[0] / n, sum[1] / n,
                                     sum[2] / n, sum[3] / n, strength, readFloat(rdram, s + 0xa4));
+                        for (size_t t = 0; t + 5 < triangles.size(); t += 6)
+                            std::printf(" | uv %.4f,%.4f y %.1f-%.1f", triangles[t].u, triangles[t].v, triangles[t].y, triangles[t + 2].y);
+                        std::printf("\n");
                     }
                 }
             material.depthWrite = (((g_glowZbuf ? g_glowZbuf : read64(rdram, ds + 0x120)) >> 32) & 1u) == 0;
