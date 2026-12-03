@@ -4,6 +4,10 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- **A Linux download**, `TLOTR_TTA_Recomp-<version>-linux.tar.gz`: the same launcher for Linux (`tta-launcher`), the code, and the SDL3 and Dear ImGui sources. It builds the game with your system's compiler, Python and FFmpeg; **Prepare the game** names the packages to install for your distribution when one is missing, and the Update button installs the next Linux release. The cards are in `~/.local/share/TheBozos/The Third Age/cards`, the settings in `~/.local/share/tlotr-tta-recomp`.
+- RecompLauncher can install and run the Linux download too (`recomplauncher.json`: `kit/python3`, the system's, for the setup step; `game/tta` to play).
+
 ### Fixed
 - The Equip and Stats screens show the chosen character again. The menu's backdrop, drawn before the character, covered them, and the left half of those screens stayed empty.
 - Distant scenery no longer shimmers as the camera moves in Rohan and the other places whose ground the game loads without smaller copies of its textures (#24). 0.1.7 used the game's own smaller copies, which only some places have; the rest now get copies made by the graphics card, chosen by distance as the console chooses the game's. Leaves and grass keep their full image. With "Texture smoothing" on, nothing changes.

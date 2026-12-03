@@ -4,10 +4,10 @@
 
 # TLOTR_TTA_Recomp
 
-**A native PC port of *The Lord of the Rings: The Third Age* (NTSC-U, `SLUS-21027`), made by statically recompiling the game's PlayStation 2 code to C++. Windows now; Linux and macOS later.**<br>
+**A native PC port of *The Lord of the Rings: The Third Age* (NTSC-U, `SLUS-21027`), made by statically recompiling the game's PlayStation 2 code to C++. Windows and Linux now; macOS later.**<br>
 Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own toolchain: the game's EE code recompiled to C++, every library and kernel call it makes answered by native code. No PS2 hardware model at any level: no GS, VU, VIF/GIF, DMA, IOP or SPU2.
 
-![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20%7C%20macOS%20later)-1b8cff)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20(macOS%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
 ![Status](https://img.shields.io/badge/status-playable%20natively%20at%2060%20fps-17a35b)
@@ -30,7 +30,7 @@ PS2 emulation layer (VU1 sandbox, GS state machine, GS memory). BozoEngine has n
 the movies, the 2D, the text, the 3D and its effects, comes from native draw hooks written from the game's own data.
 Every region loads and its battles play (Eregion to the Pelennor Fields, through the debug warps), and the last
 battle, against the Eye of Sauron, ends in the game's closing films and back to the title. What is left is a few
-effects, a playthrough from the intro to the end of the campaign, and the Linux and macOS builds. Beyond the
+effects, a playthrough from the intro to the end of the campaign, and the macOS build. Beyond the
 console: widescreen, higher resolutions, anti-aliasing, texture upscaling, frames between the game's, fast forward,
 save states and cheats.
 
@@ -53,7 +53,8 @@ save states and cheats.
 | PC options: widescreen, render scale, MSAA, texture upscaling and smoothing, interpolated frames, fast forward, gamepad menus, cheats | ✅ |
 | The last battle (the Eye of Sauron) won and the ending played, reached through the debug warp and the cheats | ✅ |
 | The whole campaign played through, from the intro to the end | ⏳ |
-| Linux and macOS builds | ⏳ |
+| Linux build: the launcher builds from the disc and the game plays (WSL Ubuntu 26.04, Mesa) | 🧪 |
+| macOS build | ⏳ |
 
 TTA builds on a [BozoEngine](https://github.com/TheBozos/BozoEngine) release, pinned by version and SHA-256 in
 `cmake/bozo_engine.json` and fetched into `BozoEngine/` when configuring (`cmake/bozo_engine_fetch.cmake`; a player's
@@ -340,6 +341,21 @@ can be stopped and resumed). Then **Play**. The launcher also sets the display, 
 one. `tools/tta_build.py` is what it runs (also usable alone: `python tools/tta_build.py --disc <image> --out <dir>`);
 `tools/make_release.py` makes the zip (docs/RELEASE_CHECKLIST.md).
 
+**Linux:** `TLOTR_TTA_Recomp-<version>-linux.tar.gz` (check it with `sha256sum`). It holds the same launcher
+(`tta-launcher`), our code and the SDL3 and Dear ImGui sources, but no compiler: the game is built with your system's.
+Install GCC 13 or newer, CMake, Ninja, pkg-config, Python 3 and the FFmpeg (`libavcodec`, `libavutil`), X11 or
+Wayland, OpenGL and audio development files; on Debian or Ubuntu:
+
+```bash
+sudo apt install build-essential cmake ninja-build pkg-config python3 libavcodec-dev libavutil-dev libx11-dev   libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev   libwayland-dev libdecor-0-dev libegl-dev libgl-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libudev-dev
+```
+
+On Fedora, Arch or openSUSE, **Prepare the game** names the packages when one is missing. Then `tar xzf` it anywhere
+with about 15 GB free, run `TLOTR_TTA_Recomp_Bozo/tta-launcher`, select your disc image, **Prepare the game** and
+**Play**. The disc picker is your desktop's file dialog (xdg-desktop-portal) or zenity. The cards are in
+`~/.local/share/TheBozos/The Third Age/cards`, the settings in `~/.local/share/tlotr-tta-recomp`; Update installs the
+next Linux release. RecompLauncher installs the Linux download too.
+
 From a checkout: `build/bozo/tta.exe` (after the build below; it needs your disc image, see "Build and run").
 
 | PS2 pad | Keyboard (default) |
@@ -424,7 +440,8 @@ disc (your ISO) ──► scripts/extract_iso.sh ──► game/ (SLUS_210.27, M
 
 ## Requirements
 
-- Windows 10/11 with [MSYS2](https://www.msys2.org/) (UCRT64); Linux and macOS are the goal, not built yet
+- Windows 10/11 with [MSYS2](https://www.msys2.org/) (UCRT64), or a 64-bit Linux with X11 or Wayland; macOS is the
+  goal, not built yet
 - CMake 3.21+, Ninja, GCC 13+ or Clang with C++20
 - GNU make and curl (the movies' minimal FFmpeg is built from its source once: scripts/build_ffmpeg.sh); or FFmpeg
   development libraries (`libavcodec`, `libavutil`) through `pkg-config` with `TTA_SYSTEM_FFMPEG=1`
