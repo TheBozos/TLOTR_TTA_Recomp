@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-03
+
 ### Added
 - **A Linux download**, `TLOTR_TTA_Recomp-<version>-linux.tar.gz`: the same launcher for Linux (`tta-launcher`), the code, and the SDL3 and Dear ImGui sources. It builds the game with your system's compiler, Python and FFmpeg; **Prepare the game** names the packages to install for your distribution when one is missing, and the Update button installs the next Linux release. The cards are in `~/.local/share/TheBozos/The Third Age/cards`, the settings in `~/.local/share/tlotr-tta-recomp`.
 - RecompLauncher can install and run the Linux download too (`recomplauncher.json`: `kit/python3`, the system's, for the setup step; `game/tta` to play).
