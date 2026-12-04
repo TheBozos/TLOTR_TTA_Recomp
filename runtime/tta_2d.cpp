@@ -545,7 +545,12 @@ namespace tta
             if (mode == 0)
                 return p + 0x40;
             const uint32_t rc = read32(rdram, read32(rdram, 0x36f350));
-            return rc + (mode == 2 ? 0x2e0 : 0x60);
+            // 0x218910 (0x2189cc): mode 2 the camera's projection RC+0x60, any other the object's matrix RC+0x2e0 (local
+            // to screen, as 0x210d10 builds it from RC+0x20). The light beams (0x236218) set mode 1 with their points in
+            // the emitting bone's frame; projected by RC+0x60 they started at the camera (issues #42, #43).
+            if (env("TTA_2D_MODES_SWAPPED"))
+                return rc + (mode == 2 ? 0x2e0 : 0x60);
+            return rc + (mode == 2 ? 0x60 : 0x2e0);
         }
 
         // 0x218910 LLPrims_Draw(prim, xyz, rgba, st, n): n points (float4 each) with optional colours (float4, 1.0 =
@@ -796,10 +801,11 @@ namespace tta
                 if (r[3] != 1.0f && r[3] != 0.0f)
                     for (int c = 0; c < 3; ++c)
                         r[c] /= r[3];
-                // TTA_2D_POINTS=<caller, hex>: that caller's points, in and out (debugging; the first 400).
+                // TTA_2D_POINTS=<caller, hex>: that caller's points, in and out (debugging; the first 400, from game frame
+                // TTA_2D_POINTS_FROM on).
                 if (static const uint32_t pointsOf = [] { const char *e = env("TTA_2D_POINTS"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u; }();
                     pointsOf == ra)
-                    if (static int told = 0; told++ < 400)
+                    if (static int told = 0; frame(rdram) >= static_cast<uint32_t>(std::atoi(env("TTA_2D_POINTS_FROM") ? env("TTA_2D_POINTS_FROM") : "0")) && told++ < 400)
                     {
                         if (i == 0)
                         {

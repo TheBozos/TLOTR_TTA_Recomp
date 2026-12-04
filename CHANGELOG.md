@@ -9,6 +9,7 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ### Fixed
 - The black bars of the cutscenes cover the screen's top and bottom rows again, without a line of the scene above the top bar (#44). The game draws them from the screen's edge, and the port moved them half a pixel in.
+- The light that spells and deaths cast from a character comes from that character again (#42, #43). A Ringwraith's death no longer throws red wedges across the screen, Eaoden's Drain Health and other Spirit Powers rise around him instead of showing cut off at the top half of the screen, and the Nazgul's Scream shines from the Nazgul. The game draws those rays from the body part that casts them, and the port placed them at the camera.
 - The throne room of Minas Tirith has its marble floor again instead of a flat grey one (#45). The game lays a sheen over that floor, taken from a blurred copy of the screen; the port could not use that copy there and drew the sheen as plain grey on top of the marble. The sheen is left out for now, so the floor shows as marble without it.
 - The sky keeps its clouds' detail (#46). 0.1.8's fix for distant shimmer (#24) drew far textures down to their smallest copies, and the sky, the farthest thing drawn, came out as a blur. Far textures now go three copies down, as the game's own ground does, which still stops the shimmer.
 
