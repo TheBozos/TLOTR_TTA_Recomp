@@ -9,7 +9,6 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ### Fixed
 - The black bars of the cutscenes cover the screen's top and bottom rows again, without a line of the scene above the top bar (#44). The game draws them from the screen's edge, and the port moved them half a pixel in.
-- The Ringwraiths' death rays in the Osgiliath sewers no longer sweep wedges of orange across the screen (#43). The rays come close to the camera, and their far ends land far outside the picture; the console's graphics chip leaves out any triangle reaching that far, as the game expects, and the port now does the same.
 - The throne room of Minas Tirith has its marble floor again instead of a flat grey one (#45). The game lays a sheen over that floor, taken from a blurred copy of the screen; the port could not use that copy there and drew the sheen as plain grey on top of the marble. The sheen is left out for now, so the floor shows as marble without it.
 - The sky keeps its clouds' detail (#46). 0.1.8's fix for distant shimmer (#24) drew far textures down to their smallest copies, and the sky, the farthest thing drawn, came out as a blur. Far textures now go three copies down, as the game's own ground does, which still stops the shimmer.
 
