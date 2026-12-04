@@ -4,6 +4,13 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- A cheat to reset characters' stat points, for trying new builds (#41): the settings window's (F2) **Cheats** tab lists the party with the points each has spent on Strength, Constitution, Dexterity, Speed and Spirit. **Reset the ticked** or **Reset everyone** gives those points back to spend again in the Stats menu; levels, skills and equipment stay as they are. Use it outside battle, with the Stats screen closed. Scripted runs: `TTA_CHEATS=reset=all` or `reset=<id>[+<id>...]`.
+
+### Fixed
+- The black bars of the cutscenes cover the screen's top and bottom rows again, without a line of the scene above the top bar (#44). The game draws them from the screen's edge, and the port moved them half a pixel in.
+- The sky keeps its clouds' detail (#46). 0.1.8's fix for distant shimmer (#24) drew far textures down to their smallest copies, and the sky, the farthest thing drawn, came out as a blur. Far textures now go three copies down, as the game's own ground does, which still stops the shimmer.
+
 ## [0.1.8] - 2026-12-03
 
 ### Added

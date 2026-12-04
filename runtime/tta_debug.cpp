@@ -452,6 +452,60 @@ namespace tta
         std::atomic<bool> g_itemsWanted{false};  // the tab is open: list the items and keep the bag fresh
         std::deque<std::pair<uint32_t, int>> g_itemAdds; // under g_mutex: id, amount
 
+        // Stat points (issue #41). The party list kParty keeps every character the story has (count at +4, entries of
+        // 0x20 bytes from +0xba4: the actor, then the four-character id at +8: gonj Berethor, fewj Idrial, duwj Elegost,
+        // rofk Morwen, mdwj Hadhod, eadj Eaoden). An actor's attributes are worked out by the Stats screen's getters
+        // (0x184220 Strength, 0x184360 Constitution, 0x1842c0 Dexterity, 0x184400 Speed, 0x1844a0 Spirit, read by
+        // 0x1f4b00): the level's value (0x183700 and its kin, from the class tables) plus the character's base (the
+        // record *(actor+0xaa0), bytes +0xbe..+0xc2) plus the points the player spent, halfwords at +0xa60 (Strength),
+        // +0xa62 (Constitution), +0xa64 (Dexterity), +0xa66 (Speed) and +0xa68 (Spirit). The points not spent yet are the
+        // halfword at +0xa5c, which the Stats screen hands out. A reset moves the spent points back there, as if none had
+        // been spent: the Stats screen then hands them out again. The maximum HP and AP follow Constitution and Spirit
+        // (0x18cef0 works them out again, at +0xd98 and +0xd9c); HP and AP above the new maximums are brought down to them.
+        constexpr uint32_t kRosterCount = 0x3a6e54u, kUnspent = 0xa5cu, kSpent = 0xa60u;
+        struct Member
+        {
+            uint32_t id;
+            std::string name;
+            int spent[5]; // Strength, Constitution, Dexterity, Speed, Spirit
+            int unspent;
+        };
+        std::vector<Member> g_members;           // under g_mutex: refreshed while the Cheats tab is open
+        std::deque<uint32_t> g_statResets;       // under g_mutex: the ids to reset (0: everyone)
+
+        // The roster's actors with their ids (combatants only).
+        std::vector<std::pair<uint32_t, uint32_t>> roster(const uint8_t *rdram)
+        {
+            std::vector<std::pair<uint32_t, uint32_t>> out;
+            const uint32_t count = std::min<uint32_t>(read32(rdram, kRosterCount), 8u);
+            for (uint32_t k = 0; k < count; ++k)
+            {
+                const uint32_t entry = kParty + 0xba4u + k * 0x20u, actor = read32(rdram, entry);
+                if (actor >= 0x100000u && actor < 0x2000000u && ((read32(rdram, actor + 0x98u) >> 27) & 1u))
+                    out.push_back({read32(rdram, entry + 8u), actor});
+            }
+            return out;
+        }
+
+        // The character's English name, from its record's name key "npc_<name>_nm" (+0x10).
+        std::string memberName(const uint8_t *rdram, uint32_t actor, uint32_t id)
+        {
+            const uint32_t record = read32(rdram, actor + 0xaa0u);
+            std::string key;
+            if (record >= 0x100000u && record < 0x2000000u)
+                for (uint32_t i = 0; i < 32u && rdram[(record + 0x10u + i) & 0x1ffffffu]; ++i)
+                    key += static_cast<char>(rdram[(record + 0x10u + i) & 0x1ffffffu]);
+            if (key.rfind("npc_", 0) == 0 && key.size() > 7 && key.compare(key.size() - 3, 3, "_nm") == 0)
+                key = key.substr(4, key.size() - 7);
+            else
+                key = std::string(reinterpret_cast<const char *>(&id), 4);
+            if (key == "morwain")
+                return "Morwen";
+            if (!key.empty())
+                key[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(key[0])));
+            return key;
+        }
+
         void listItems(const uint8_t *rdram, std::vector<Item> &items)
         {
             items.clear();
@@ -885,6 +939,53 @@ namespace tta
                          (added == 0 ? " (no such item, or the bag is full)" : ""));
                 }
             }
+            // Stat points the Cheats tab asked to reset, then the roster as the tab shows it.
+            {
+                std::deque<uint32_t> resets;
+                if (frame > 60u && !roster(rdram).empty()) // once a game is loaded
+                {
+                    std::lock_guard lock(g_mutex);
+                    resets.swap(g_statResets);
+                }
+                for (const uint32_t want : resets)
+                    for (const auto &[id, actor] : roster(rdram))
+                    {
+                        if (want != 0u && want != id)
+                            continue;
+                        int total = 0;
+                        for (uint32_t s = 0; s < 5u; ++s)
+                        {
+                            total += static_cast<int16_t>(read16(rdram, actor + kSpent + 2u * s));
+                            write16(rdram, actor + kSpent + 2u * s, 0u);
+                        }
+                        const int unspent = static_cast<int16_t>(read16(rdram, actor + kUnspent)) + total;
+                        write16(rdram, actor + kUnspent, static_cast<uint16_t>(std::clamp(unspent, 0, 0x7fff)));
+                        // The maximum HP and AP from the attributes as they are now, and HP and AP within them.
+                        callGame(rdram, ctx, rt, func_0x18cef0, {actor, 0u});
+                        const uint32_t maxHp = read32(rdram, actor + 0xd98u), maxAp = read32(rdram, actor + 0xd9cu);
+                        if (maxHp > 0u && read32(rdram, actor + 0x9cu) > maxHp)
+                            write32(rdram, actor + 0x9cu, maxHp);
+                        if (maxAp > 0u && read16(rdram, actor + 0xa5eu) > maxAp)
+                            write16(rdram, actor + 0xa5eu, static_cast<uint16_t>(maxAp));
+                        note(memberName(rdram, actor, id) + ": " + std::to_string(total) + " stat point" +
+                             (total == 1 ? "" : "s") + " back to spend (" + std::to_string(unspent) + " in all)");
+                    }
+                static uint32_t membersFrame = 0;
+                if (g_itemsWanted.load(std::memory_order_relaxed) && (frame - membersFrame >= 15u || !resets.empty()))
+                {
+                    membersFrame = frame;
+                    std::vector<Member> members;
+                    for (const auto &[id, actor] : roster(rdram))
+                    {
+                        Member m{id, memberName(rdram, actor, id), {}, static_cast<int16_t>(read16(rdram, actor + kUnspent))};
+                        for (uint32_t s = 0; s < 5u; ++s)
+                            m.spent[s] = static_cast<int16_t>(read16(rdram, actor + kSpent + 2u * s));
+                        members.push_back(std::move(m));
+                    }
+                    std::lock_guard lock(g_mutex);
+                    g_members = std::move(members);
+                }
+            }
             if (g_itemsWanted.load(std::memory_order_relaxed))
             {
                 static uint32_t bagFrame = 0;
@@ -1136,8 +1237,78 @@ namespace tta
                 g_xpPercent = kXp[xpIndex];
             ImGui::TextDisabled("Every battle's experience multiplied (levels come faster).");
 
-            ImGui::SeparatorText("Items");
             g_itemsWanted = true;
+            ImGui::SeparatorText("Stat points");
+            {
+                std::vector<Member> members;
+                {
+                    std::lock_guard lock(g_mutex);
+                    members = g_members;
+                }
+                static std::vector<uint32_t> chosen; // the ids ticked
+                if (members.empty())
+                    ImGui::TextDisabled("The characters show once a game is loaded.");
+                else if (ImGui::BeginTable("stats", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter))
+                {
+                    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+                    ImGui::TableSetupColumn("Character", ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("Spent (Str Con Dex Spd Spi)", ImGuiTableColumnFlags_WidthFixed);
+                    ImGui::TableSetupColumn("To spend", ImGuiTableColumnFlags_WidthFixed);
+                    ImGui::TableHeadersRow();
+                    for (const Member &m : members)
+                    {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::PushID(static_cast<int>(m.id));
+                        bool on = std::find(chosen.begin(), chosen.end(), m.id) != chosen.end();
+                        if (ImGui::Checkbox("##pick", &on))
+                        {
+                            if (on)
+                                chosen.push_back(m.id);
+                            else
+                                chosen.erase(std::remove(chosen.begin(), chosen.end(), m.id), chosen.end());
+                        }
+                        ImGui::PopID();
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(m.name.c_str());
+                        ImGui::TableNextColumn();
+                        const int total = m.spent[0] + m.spent[1] + m.spent[2] + m.spent[3] + m.spent[4];
+                        ImGui::Text("%3d  (%d %d %d %d %d)", total, m.spent[0], m.spent[1], m.spent[2], m.spent[3], m.spent[4]);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%d", m.unspent);
+                    }
+                    ImGui::EndTable();
+                }
+                if (!members.empty())
+                {
+                    chosen.erase(std::remove_if(chosen.begin(), chosen.end(),
+                                                [&](uint32_t id) {
+                                                    return std::none_of(members.begin(), members.end(),
+                                                                        [&](const Member &m) { return m.id == id; });
+                                                }),
+                                 chosen.end());
+                    ImGui::BeginDisabled(chosen.empty());
+                    if (ImGui::Button("Reset the ticked"))
+                    {
+                        std::lock_guard lock(g_mutex);
+                        for (const uint32_t id : chosen)
+                            g_statResets.push_back(id);
+                        chosen.clear();
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    if (ImGui::Button("Reset everyone"))
+                    {
+                        std::lock_guard lock(g_mutex);
+                        g_statResets.push_back(0u);
+                        chosen.clear();
+                    }
+                    ImGui::TextDisabled("The points spent on attributes come back to spend again in the Stats menu (outside");
+                    ImGui::TextDisabled("battle, with the Stats screen closed). Levels, skills and equipment stay as they are.");
+                }
+            }
+
+            ImGui::SeparatorText("Items");
             std::vector<Item> items;
             std::vector<std::pair<uint32_t, uint32_t>> bag;
             {
@@ -1321,6 +1492,19 @@ namespace tta
                     g_infiniteAp = true;
                 else if (spec.rfind("xp=", 0) == 0)
                     g_xpPercent = std::clamp(std::atoi(spec.c_str() + 3), 0, 10000);
+                else if (spec.rfind("reset=", 0) == 0) // reset=all, or reset=<id>[+<id>...] (gonj+fewj)
+                {
+                    std::istringstream ids(spec.substr(6));
+                    for (std::string one; std::getline(ids, one, '+');)
+                        if (one == "all")
+                            g_statResets.push_back(0u);
+                        else if (one.size() == 4)
+                        {
+                            uint32_t id = 0;
+                            std::memcpy(&id, one.data(), 4);
+                            g_statResets.push_back(id);
+                        }
+                }
                 else if (spec.rfind("item=", 0) == 0 && spec.size() >= 9)
                 {
                     uint32_t id = 0;

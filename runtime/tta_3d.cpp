@@ -1101,7 +1101,15 @@ namespace tta
             auto &mip = material.mipmap;
             if (off || mip.levels != 0u || bozo::render::Renderer::instance().textureSmoothing() > 0)
                 return;
-            mip.levels = 15; // down to 1 x 1: sampleLevels keeps those the texture has
+            // Three levels below the image, as the game gives its own ground (MXL 3): enough for the ground's shimmer
+            // (#24: the same as down to 1 x 1), and the sky, the farthest thing drawn, keeps its clouds' detail (issue #46:
+            // down to 1 x 1 it was drawn from its smallest levels, a blur). TTA_DISTANT_LEVELS=<n> to compare.
+            static const uint8_t levels = []
+            {
+                const char *e = env("TTA_DISTANT_LEVELS");
+                return static_cast<uint8_t>(e && *e ? std::atoi(e) : 3);
+            }();
+            mip.levels = levels;
             mip.linearTexel = true;
             mip.linearLevels = true;
             mip.lod = bozo::render::Material::Mipmap::Lod::FromQ;
@@ -3913,7 +3921,8 @@ namespace tta
                 material.tex0 = texture->key;
             if (env("TTA_MIST_NODEPTH"))
                 material.depthTest = material.depthWrite = false;
-            if (env("TTA_MIST_TRACE") && frame(rdram) % 120 == 0)
+            // TTA_MIST_TRACE=1: every 120 frames; =all: every frame.
+            if (const char *mistTrace = env("TTA_MIST_TRACE"); mistTrace && (frame(rdram) % 120 == 0 || !std::strcmp(mistTrace, "all")))
             {
                 uint32_t lo = 255, hi = 0;
                 for (const auto &v : triangles)
@@ -3941,6 +3950,12 @@ namespace tta
                             triangles.empty() ? 0u : triangles[0].rgba, triangles.empty() ? 0.0f : triangles[0].u,
                             triangles.empty() ? 0.0f : triangles[0].v, texture ? "found" : "missing", texture ? texture->width : 0u,
                             texture ? texture->height : 0u);
+                std::printf("[tta:mist]   TEST_1 %llx FRAME_1 %llx, texture key %llx by id %d, rgba",
+                            static_cast<unsigned long long>(read64(rdram, ds + 0x140)), static_cast<unsigned long long>(read64(rdram, ds + 0x150)),
+                            texture ? static_cast<unsigned long long>(texture->key) : 0ull, record && textureById(read64(rdram, record)) ? 1 : 0);
+                for (const auto &v : triangles)
+                    std::printf(" %08x", v.rgba);
+                std::printf("\n");
             }
             static uint32_t extentCalls = 0;
             if (static const bool extent = env("TTA_MIST_EXTENT") != nullptr; extent && extentCalls++ % 120 < 4)

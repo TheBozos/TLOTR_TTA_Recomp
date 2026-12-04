@@ -1070,11 +1070,23 @@ namespace tta
                 // The GS samples a pixel at its integer position, the GPU at its centre (+0.5): moved by half a destination
                 // pixel the filters' chain (frame -> 256 -> 128 -> 64 -> frame) samples what the GS does. Without it each
                 // downsample drifts half a pixel up-left and the bloom came back ~7 pixels off, a halo up-left of things.
-                if (!env("TTA_NO_HALF_PIXEL"))
+                // Only for what samples: a plain colour sprite (the cutscenes' black bars, 0x1c68b0 / 0x1c68c8) moved with
+                // it left the screen's first row and column uncovered, a line of the scene above the top bar (issue #44).
+                // A pass back into the frame that started at its edge still starts there. TTA_NO_EDGE_SNAP=1 for the old way.
+                static const bool noEdgeSnap = env("TTA_NO_EDGE_SNAP") != nullptr;
+                if (!env("TTA_NO_HALF_PIXEL") && (noEdgeSnap || !filterSprite))
                     for (auto &q : triangles)
                     {
+                        const bool edgeX = q.x == 1792.0f, edgeY = q.y == 1824.0f;
                         q.x += 0.5f;
                         q.y += 0.5f;
+                        if (!target && !noEdgeSnap)
+                        {
+                            if (edgeX)
+                                q.x = 1792.0f;
+                            if (edgeY)
+                                q.y = 1824.0f;
+                        }
                     }
                 if (target)
                     for (auto &q : triangles)
@@ -1412,13 +1424,33 @@ namespace tta
 
     std::shared_ptr<const bozo::render::Texture> textureById(uint64_t id)
     {
+        // TTA_VARIANT_TRACE=1: each id once per level, with the file taken and why (the set loaded last, the level's
+        // most common, or the first converted).
+        static const bool trace = env("TTA_VARIANT_TRACE") != nullptr;
+        const auto said = [&](const char *why, const std::string &file)
+        {
+            if (!trace)
+                return;
+            static std::set<std::pair<uint32_t, uint64_t>> seen;
+            if (seen.insert({g_mapIndex, id}).second)
+                std::printf("[tta:variant] %s %016llx %s %s\n", g_levelName ? g_levelName : "?",
+                            static_cast<unsigned long long>(id), why, file.c_str());
+        };
         if (auto loaded = g_loadedVariants.find(id); loaded != g_loadedVariants.end())
+        {
+            said("loaded", loaded->second);
             return texture(loaded->second);
+        }
         if (g_levelVariants)
             if (auto own = g_levelVariants->find(id); own != g_levelVariants->end())
+            {
+                said("level", own->second);
                 return texture(own->second);
+            }
         const Index &idx = index();
         auto it = idx.byId.find(id);
+        if (it != idx.byId.end())
+            said("first", it->second);
         return it == idx.byId.end() ? nullptr : texture(it->second);
     }
 
