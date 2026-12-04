@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <condition_variable>
 #include <cstring>
+#include <sstream>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -556,6 +557,8 @@ namespace tta
         // queue as they are. TTA_DRAW_THREADS=<n> sets the workers (0: the jobs run on the game thread at the flush).
         void transformPoint(const float m[16], const float in[3], float w, float out[3]);
 
+        uint32_t g_dumpFrame = 0; // the game frame being built (TTA_DRAW_DUMP)
+
         struct Deferred
         {
             bozo::render::Material material;
@@ -798,6 +801,22 @@ namespace tta
                     runJobs();
                 auto &renderer = bozo::render::Renderer::instance();
                 uint64_t lastKey = 0;
+                // TTA_DRAW_DUMP=<game frame>: every queued draw of that frame, in order (debugging).
+                if (static const char *dump = env("TTA_DRAW_DUMP"); dump && static_cast<uint32_t>(std::atoi(dump)) == g_dumpFrame)
+                    for (size_t i = 0; i < m_count; ++i)
+                    {
+                        const Deferred &d = m_entries[i];
+                        const auto &v = d.copyFrom >= 0 ? m_entries[static_cast<size_t>(d.copyFrom)].vertices : d.vertices;
+                        const auto &m = d.material;
+                        uint32_t lo = 0xffffffffu, hi = 0;
+                        for (const auto &q : v)
+                            lo = std::min(lo, q.rgba), hi = std::max(hi, q.rgba);
+                        std::printf("[tta:draw] %zu: %zu verts blend %d gs %d(%u%u%u%u fix %u) mask %x tex %d key %llx z %d/%d at %d ref %u fog %d rgba %08x..%08x\n",
+                                    i, v.size(), static_cast<int>(m.blend), m.gsBlend ? 1 : 0, m.blendA, m.blendB, m.blendC, m.blendD,
+                                    m.blendFix, m.colourMask, m.textured ? 1 : 0,
+                                    d.texture ? static_cast<unsigned long long>(d.texture->key) : 0ull, m.depthTest ? 1 : 0,
+                                    m.depthWrite ? 1 : 0, m.alphaTest ? 1 : 0, m.alphaRef, m.fog ? 1 : 0, lo, hi);
+                    }
                 renderer.setKey(0);
                 for (size_t i = 0; i < m_count; ++i)
                 {
@@ -807,7 +826,22 @@ namespace tta
                     if (widescreen())
                         for (int c = 0; c < 4; ++c)
                             d.matrix[4 * c] = kWideSqueeze * d.matrix[4 * c] + 2048.0f * (1.0f - kWideSqueeze) * d.matrix[4 * c + 3];
-                    if (!vertices.empty())
+                    // TTA_DRAW_SKIP=<texture key, hex>: that texture's draws left out (debugging).
+                    // bN: blend N's draws; untex: the untextured ones; mN: colour mask N; vN: N vertices; several, comma separated.
+                    static const std::string skipList = [] { const char *e = env("TTA_DRAW_SKIP"); return std::string(e ? e : ""); }();
+                    bool skipped = false;
+                    if (!skipList.empty())
+                    {
+                        char text[24];
+                        std::snprintf(text, sizeof(text), "%llx", d.texture ? static_cast<unsigned long long>(d.texture->key) : 0ull);
+                        const std::string blend = "b" + std::to_string(static_cast<int>(d.material.blend));
+                        std::istringstream in(skipList);
+                        for (std::string item; std::getline(in, item, ',') && !skipped;)
+                            skipped = (d.texture && item == text) || item == blend || (item == "untex" && !d.material.textured) ||
+                                      item == "m" + std::to_string(d.material.colourMask) ||
+                                      item == "v" + std::to_string(vertices.size());
+                    }
+                    if (!vertices.empty() && !skipped)
                     {
                         if (d.key != lastKey)
                             renderer.setKey(lastKey = d.key, d.base);
@@ -1256,6 +1290,13 @@ namespace tta
                     batch.textureKnown = textureEpoch();
                     const auto &t = batch.textureCache;
                     batch.textureSolid = t && std::all_of(t->rgba.begin(), t->rgba.end(), [](uint32_t p) { return (p >> 24) >= 0x80u; });
+                    // TTA_MISSING_TRACE=1: each texture id a textured batch asks for and does not find (once per id).
+                    if (static const bool missingTrace = env("TTA_MISSING_TRACE") != nullptr; missingTrace && !t && (batch.prim & 0x10u) && batch.texture)
+                    {
+                        static std::set<uint64_t> told;
+                        if (told.insert(batch.texture).second)
+                            std::printf("[tta:missing] frame %u: texture %016llx\n", frame(rdram), static_cast<unsigned long long>(batch.texture));
+                    }
                 }
                 const std::shared_ptr<const bozo::render::Texture> &texture = batch.textureCache;
                 if (texture && batch.textureSolid)
@@ -1518,6 +1559,7 @@ namespace tta
             static const bool off = env("TTA_WIDE_NO_CULL") != nullptr;
             const uint32_t dims = rc ? read32(rdram, rc + 0x18) : 0;
             const bool widen = widescreen() && !off && dims;
+            g_dumpFrame = frame(rdram);
             float kept = 0.0f;
             if (widen)
             {
@@ -3805,6 +3847,12 @@ namespace tta
             const uint32_t ds = read32(rdram, 0x36f850);
             const uint64_t tex0 = read64(rdram, ds + 0x1a0);
             const auto texture = effectTexture(rdram, record, tex0);
+            // A layer textured with one of the screen filters' targets (TBP0 0x3800: the blurred copy of the frame) is a
+            // sheen laid over a floor, Minas Tirith's throne room's (its type-19 bank, alpha 0x6c, colour 0x404040).
+            // Natively it has no texture, and drawn untextured it covered the marble with flat grey (issue #45): such a
+            // layer is left out until the target can be mapped onto it. TTA_MIST_TARGET_GREY=1 for the old way.
+            if (!texture && isRenderTarget(static_cast<uint32_t>(tex0 & 0x3fffu)) && !env("TTA_MIST_TARGET_GREY"))
+                return;
             const uint32_t rc = read32(rdram, read32(rdram, 0x36f350));
             float matrix[16];
             for (int i = 0; i < 16; ++i)
@@ -3956,6 +4004,20 @@ namespace tta
                 for (const auto &v : triangles)
                     std::printf(" %08x", v.rgba);
                 std::printf("\n");
+                // The texture as an RGBA .pam in the scratch folder (once per key).
+                static std::set<uint64_t> dumped;
+                if (texture && !texture->rgba.empty() && dumped.insert(texture->key).second)
+                {
+                    char name[96];
+                    std::snprintf(name, sizeof(name), "build/scratch/mist_%016llx.pam", static_cast<unsigned long long>(texture->key));
+                    if (FILE *out = std::fopen(name, "wb"))
+                    {
+                        std::fprintf(out, "P7\nWIDTH %u\nHEIGHT %u\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", texture->width,
+                                     texture->height);
+                        std::fwrite(texture->rgba.data(), 4, texture->rgba.size(), out);
+                        std::fclose(out);
+                    }
+                }
             }
             static uint32_t extentCalls = 0;
             if (static const bool extent = env("TTA_MIST_EXTENT") != nullptr; extent && extentCalls++ % 120 < 4)
@@ -4031,6 +4093,7 @@ namespace tta
                                 frame(rdram), geometry, ctx->r[5].uw[0], time, mask, interpolatedSt ? 1 : 0, ctx->r[10].uw[0], scrollS,
                                 scrollT, scale, geometry ? rdram[(geometry + 9) & kMask] : 0u, geometry ? read16(rdram, geometry + 0x14) : 0u);
             }
+            g_dumpFrame = frame(rdram);
             const uint32_t outBuffer = ctx->r[4].uw[0], layer2 = ctx->r[10].uw[0];
             func_0x2236a0(rdram, ctx, rt);
             if (!env("TTA_NO_MIST") && mask == 0 && geometry)

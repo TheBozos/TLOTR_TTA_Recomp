@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <set>
+#include <sstream>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -551,7 +552,7 @@ namespace tta
         // 255; none: P+0xc0) and texture coordinates (float4: s, t), as primitive `prim` (the GS's types: 3 triangles,
         // 4 strip, 5 fan, 6 sprites). The game's own code still runs (its buffers stay as it keeps them).
         void drawImmediate(uint8_t *rdram, uint32_t ra, uint32_t type, uint32_t xyz, uint32_t rgba, uint32_t st,
-                           uint32_t n, uint32_t p, const float m[16], uint32_t adcMask = 0);
+                           uint32_t n, uint32_t p, const float m[16], uint32_t adcMask = 0, bool guardBand = false);
 
         // A vertex between two (x, y, u, v and each colour byte interpolated).
         bozo::render::Vertex lerp(const bozo::render::Vertex &a, const bozo::render::Vertex &b, float t)
@@ -672,7 +673,7 @@ namespace tta
                 m[i] = readFloat(rdram, at + i * 4);
             func_0x218910(rdram, ctx, rt);
             ctx->pc = ra;
-            drawImmediate(rdram, ra, type, xyz, rgba, st, n, p, m);
+            drawImmediate(rdram, ra, type, xyz, rgba, st, n, p, m, 0, true);
         }
 
         // 0x218fb8(prim, xyz, adc mask, rgba, st, n): the same immediate primitive for EA Apt's shapes and bitmaps (0x2c9a08:
@@ -693,7 +694,7 @@ namespace tta
         }
 
         void drawImmediate(uint8_t *rdram, uint32_t ra, uint32_t type, uint32_t xyz, uint32_t rgba, uint32_t st,
-                           uint32_t n, uint32_t p, const float m[16], uint32_t adcMask)
+                           uint32_t n, uint32_t p, const float m[16], uint32_t adcMask, bool guardBand)
         {
             if (traceLevel() >= 6)
             {
@@ -753,6 +754,7 @@ namespace tta
 
             std::vector<bozo::render::Vertex> points(n);
             std::vector<float> pointW(n, 1.0f); // each vertex's clip w (behind the camera when <= 0)
+            std::vector<uint8_t> pointOut(n, 0); // outside the GS's drawing space (0x218910's guard band)
             if (static int shown = 0; env("TTA_MODE1_PROBE") && rdram[(p + 0x90) & kMask] == 1 && shown < 2)
             {
                 ++shown;
@@ -794,9 +796,28 @@ namespace tta
                 if (r[3] != 1.0f && r[3] != 0.0f)
                     for (int c = 0; c < 3; ++c)
                         r[c] /= r[3];
+                // TTA_2D_POINTS=<caller, hex>: that caller's points, in and out (debugging; the first 400).
+                if (static const uint32_t pointsOf = [] { const char *e = env("TTA_2D_POINTS"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u; }();
+                    pointsOf == ra)
+                    if (static int told = 0; told++ < 400)
+                    {
+                        if (i == 0)
+                        {
+                            std::printf("[tta:points] m:");
+                            for (int k = 0; k < 16; ++k)
+                                std::printf(" %g", m[k]);
+                            std::printf("\n");
+                        }
+                        std::printf("[tta:points] frame %u from %x mode %u: %u/%u in (%g %g %g %g) out (%g %g %g w %g)\n", frame(rdram), ra,
+                                    rdram[(p + 0x90) & kMask], i, n, v[0], v[1], v[2], v[3], r[0], r[1], r[2], r[3]);
+                    }
                 bozo::render::Vertex &out = points[i];
                 out.x = r[0];
                 out.y = r[1];
+                // 0x218910's guard band (VCLIP of x / 2048 - 1, y / 2048 - 1 and z - 1 against 1, flags x+ x- y+ y- z-):
+                // a point outside x, y 0 .. 4096 or below Z 0 sets the ADC bit of the vertices that would close a
+                // triangle with it, so the GS draws none of those (see unseen below).
+                pointOut[i] = !(r[0] >= 0.0f && r[0] <= 4096.0f && r[1] >= 0.0f && r[1] <= 4096.0f && !(r[2] < 0.0f));
                 out.z = sceneEffect ? r[2] : 0.0f; // GS Z (the projection's z / w)
                 if (st)
                 {
@@ -1005,7 +1026,12 @@ namespace tta
             // matrices (the 2D: P+0x40, w 1) are unaffected. TTA_KEEP_W0=1 for the old way.
             static const bool keepW0 = env("TTA_KEEP_W0") != nullptr;
             const bool projective = !(m[3] == 0.0f && m[7] == 0.0f && m[11] == 0.0f);
-            const auto unseen = [&](uint32_t i) { return projective && !keepW0 && !(pointW[i] > 0.0f); };
+            // A triangle with a point outside the guard band is not drawn either: the Ringwraiths' death rays (0x237368)
+            // reach close to the camera, their far ends projected to x 27000 and beyond, and each ray came out as a
+            // wedge of orange across the scene (issue #43). TTA_NO_GUARD_BAND=1 for the old way.
+            static const bool noGuardBand = env("TTA_NO_GUARD_BAND") != nullptr;
+            const auto unseen = [&](uint32_t i)
+            { return (projective && !keepW0 && !(pointW[i] > 0.0f)) || (guardBand && !noGuardBand && pointOut[i]); };
             // The primitive as triangles.
             std::vector<bozo::render::Vertex> triangles;
             if (type == 6) // sprites: two corners each
@@ -1044,6 +1070,16 @@ namespace tta
                         triangles.insert(triangles.end(), {points[0], points[i - 1], points[i]});
             if (triangles.empty())
                 return count(rdram, false);
+            // TTA_2D_SKIP=<caller, hex>[,...]: those callers' draws left out (debugging).
+            if (static const std::string skip = [] { const char *e = env("TTA_2D_SKIP"); return std::string(e ? e : ""); }(); !skip.empty())
+            {
+                char text[16];
+                std::snprintf(text, sizeof(text), "%x", ra);
+                std::istringstream in(skip);
+                for (std::string item; std::getline(in, item, ',');)
+                    if (item == text)
+                        return count(rdram, false);
+            }
             if (alphaOnly)
             {
                 if (!fullScreenMask)
@@ -1379,12 +1415,28 @@ namespace tta
             const uint32_t ra = ctx->r[31].uw[0], name = ctx->r[5].uw[0], typeAt = ctx->r[6].uw[0], valueAt = ctx->r[7].uw[0];
             const std::string n = guestString(rdram, name, 24);
             func_0x2d2190(rdram, ctx, rt);
+            // The binding's own variable: 0x2d2190 leaves its address in v1 (the value types).
+            const uint32_t source = ctx->r[3].uw[0];
+            // TTA_BIND_SET=<name>=<value>: that binding's variable set before each read (debugging: pm, the Perfect Mode
+            // bar's fill, makes the battle's gold ring show).
+            static const std::pair<std::string, uint32_t> forced = []() -> std::pair<std::string, uint32_t>
+            {
+                const char *e = env("TTA_BIND_SET");
+                const char *eq = e ? std::strchr(e, '=') : nullptr;
+                return eq ? std::make_pair(std::string(e, eq), static_cast<uint32_t>(std::strtoul(eq + 1, nullptr, 0)))
+                          : std::make_pair(std::string(), 0u);
+            }();
+            if (!forced.first.empty() && n == forced.first && source > 0x100000u && source < 0x2000000u)
+            {
+                std::memcpy(rdram + (source & kMask), &forced.second, 4);
+                std::memcpy(rdram + (valueAt & kMask), &forced.second, 4);
+            }
             static std::set<std::string> seen;
             const uint32_t value = read32(rdram, valueAt);
-            if (seen.insert(n + "=" + std::to_string(value)).second)
-                std::printf("[tta:bind] frame %u get \"%s\" from %x -> %u type %u value %x \"%s\"\n", frame(rdram), n.c_str(), ra,
-                            ctx->r[2].uw[0], read32(rdram, typeAt), value,
-                            value > 0x100000u && value < 0x2000000u ? guestString(rdram, value, 40).c_str() : "");
+            if (env("TTA_BIND_TRACE") && seen.insert(n + "=" + std::to_string(value)).second)
+                std::printf("[tta:bind] frame %u get \"%s\" from %x -> %u type %u value %x \"%s\" (at %x)\n", frame(rdram), n.c_str(),
+                            ra, ctx->r[2].uw[0], read32(rdram, typeAt), value,
+                            value > 0x100000u && value < 0x2000000u ? guestString(rdram, value, 40).c_str() : "", source);
             ctx->pc = ra;
         }
 
@@ -1458,6 +1510,8 @@ namespace tta
 
     void noteSceneFbp(uint32_t fbp) { g_frameFbp = fbp; }
 
+    bool isRenderTarget(uint32_t tbp0) { return tbp0 % 32u == 0u && g_targets.count(tbp0 / 32u) != 0u; }
+
     std::shared_ptr<const bozo::render::Texture> textureAtPlace(uint32_t tbp0, uint32_t psm)
     {
         const auto placed = g_placed.find({tbp0, psm});
@@ -1473,7 +1527,7 @@ namespace tta
             registry.registerFunction(0x190a68, stringTrace);
         if (env("TTA_APT_TRACE"))
             registry.registerFunction(0x2d5970, aptCallTrace);
-        if (env("TTA_BIND_TRACE"))
+        if (env("TTA_BIND_TRACE") || env("TTA_BIND_SET"))
             registry.registerFunction(0x2d2190, bindingTrace);
         registry.registerFunction(0x2c80e8, uploadCanvas);
         registry.registerFunction(0x2221c8, uploadWaterLayer);
