@@ -4,6 +4,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- The stat points reset is in the game's own Stats screen too (#41): press **Square** there and the character shown gets back the points spent on Strength, Constitution, Dexterity, Speed and Spirit, ready to spend again on the same screen. The screen's help line says so ("Press Square to reset them.") while there are no points to spend. Points added but not yet confirmed are dropped with the rest. The F2 window's reset now also works with the Stats screen open, which then shows the points back.
+
 ## [0.1.9] - 2026-12-05
 
 ### Added

@@ -95,6 +95,9 @@ namespace tta
     // A battle against any of the current map's enemy groups (an "_ET" record id), "@<game frame>" optional.
     void requestGroup(const std::string &spec);
     void installDebug(bozo::port::Registry &registry);
+    // A localised string the port changes, by the address its lookup 0x190a68 returns to: the Stats page's help line
+    // with the □ stat points reset. Returns the string to use.
+    uint32_t statsHelpText(uint8_t *rdram, uint32_t ra, uint32_t text);
     // Save states: the resources the game loaded and where it placed its textures (tta_2d.cpp).
     void twoDState(bozo::state::Archive &a);
     // True during the reported frame (the 2D passes add their [tta:report] lines then).

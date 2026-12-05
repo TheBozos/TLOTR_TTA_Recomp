@@ -648,19 +648,99 @@ namespace tta
             g_last = text;
         }
 
-        // StartEncounter 0x17f040(id), as the main loop's own next call: the hook 0x216118 hands its caller's call over to
-        // it, returning to the loop's jal 0x216118 (ra - 8), so the loop asks the hook again when it is done. A call made
-        // from inside the hook (callGame) can switch threads in the game (Rohan's encounters do)
-        // and then never comes back to the hook, which left the main loop broken and the frame stopped.
-        bool g_tailCall = false;
-
-        void callStartEncounter(R5900Context *ctx, int32_t id)
+        // A character's attribute points back to spend: the five spent counts (+0xa60) to 0, added to the unspent
+        // (+0xa5c), then the maximum HP and AP from the attributes as they are now (0x18cef0), and HP and AP within them.
+        int resetPoints(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t actor, uint32_t id)
         {
-            ctx->r[4].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(id));
-            ctx->r[31].ud[0] = ctx->r[31].ud[0] - 8u;
-            ctx->pc = 0x17f040u;
-            g_tailCall = true;
+            int total = 0;
+            for (uint32_t s = 0; s < 5u; ++s)
+            {
+                total += static_cast<int16_t>(read16(rdram, actor + kSpent + 2u * s));
+                write16(rdram, actor + kSpent + 2u * s, 0u);
+            }
+            const int unspent = static_cast<int16_t>(read16(rdram, actor + kUnspent)) + total;
+            write16(rdram, actor + kUnspent, static_cast<uint16_t>(std::clamp(unspent, 0, 0x7fff)));
+            callGame(rdram, ctx, rt, func_0x18cef0, {actor, 0u});
+            const uint32_t maxHp = read32(rdram, actor + 0xd98u), maxAp = read32(rdram, actor + 0xd9cu);
+            if (maxHp > 0u && read32(rdram, actor + 0x9cu) > maxHp)
+                write32(rdram, actor + 0x9cu, maxHp);
+            if (maxAp > 0u && read16(rdram, actor + 0xa5eu) > maxAp)
+                write16(rdram, actor + 0xa5eu, static_cast<uint16_t>(maxAp));
+            note(memberName(rdram, actor, id) + ": " + std::to_string(total) + " stat point" + (total == 1 ? "" : "s") +
+                 " back to spend (" + std::to_string(unspent) + " in all)");
+            return total;
         }
+
+        // The pause menu (0x3b27f0): open while +0x30 is 2 and +0x34 is 0; +0x304 the page's id (2: Stats). Its Stats
+        // page shows the party member +0xe68 (0x194190(bag, index) gives the actor), with the points added but not yet
+        // confirmed in its attribute list (+0x3d8, 0x18-byte records: +0x10 shown, +0x14 the actor's) and its unspent
+        // count (+0x70 the actor's, +0x74 left; +0x78 set once a point is added, which asks to confirm on leaving).
+        constexpr uint32_t kPauseMenu = 0x3b27f0u, kStatsPage = 2u;
+        // Port 1's controller as scePad2Read gave it to the game this frame (EA's pad record 0x3f6948, the data from +8):
+        // the buttons, active low.
+        constexpr uint32_t kPadButtons = 0x3f6950u, kSquare = 0x8000u;
+        // The port's own guest strings, in RAM the game leaves unused (below its ELF at 0x100000).
+        constexpr uint32_t kPortText = 0xfe000u, kPortZero = 0xfeff0u;
+
+        bool onStatsPage(const uint8_t *rdram)
+        {
+            return read32(rdram, kPauseMenu + 0x30u) == 2u && read32(rdram, kPauseMenu + 0x34u) == 0u &&
+                   read32(rdram, kPauseMenu + 0x304u) == kStatsPage;
+        }
+
+        // □ on the Stats page (a button the page leaves free: △ closes the menu) gives the shown character's points back
+        // (its help line says so: statsHelpText), then rebuilds the page as the game does after confirming points
+        // (0x1faf90): the list and the unspent count from the actor (0x1f4ad8, which drops the points not yet
+        // confirmed), the details, and the Apt page's items. The details (0x1f3c00: the header's HP and AP, which the
+        // attributes change) don't come back to a call from the hook (their Apt update waits on another thread), so they
+        // are the main loop's next call (tailCall), as a battle is. True when that is wanted. `refresh`: the Cheats tab
+        // reset points this tick, so the page (if open) is rebuilt without a press.
+        bool statsPageReset(uint8_t *rdram, R5900Context *ctx, Runtime *rt, bool refresh)
+        {
+            static bool held = true; // a press only counts once released first (not the one that opened the page)
+            const bool down = (read16(rdram, kPadButtons) & kSquare) == 0u;
+            const bool press = down && !held;
+            held = down;
+            if (!(press || refresh) || !onStatsPage(rdram))
+                return false;
+            uint32_t actor = 0;
+            if (!callGame(rdram, ctx, rt, func_0x194190, {kBag, read32(rdram, kPauseMenu + 0xe68u)}, 0, &actor) ||
+                actor < 0x100000u || actor >= 0x2000000u)
+                return false;
+            if (press)
+            {
+                uint32_t id = 0;
+                for (const auto &[i, a] : roster(rdram))
+                    if (a == actor)
+                        id = i;
+                resetPoints(rdram, ctx, rt, actor, id);
+            }
+            write32(rdram, kPortZero, 0u);
+            rdram[(kPauseMenu + 0x78u) & 0x1ffffffu] = 0u;
+            // The menu's sound for a character switch (0x1fbcc8).
+            callGame(rdram, ctx, rt, func_0x1aec98, {0xaf0u, 0xc9u, 3u, kPortZero, 0u, 0xffffffffu, 0xffffffffu});
+            callGame(rdram, ctx, rt, func_0x1f4ad8, {kPauseMenu});
+            callGame(rdram, ctx, rt, func_0x1f4868, {kPauseMenu});
+            // Apt 0x2d5970(function, 0, target, argc): "UpdateAbilityItems" on "iStats".
+            callGame(rdram, ctx, rt, func_0x2d5970, {0x38c430u, 0u, 0x38c410u, 0u});
+            return true;
+        }
+
+        // A game function(a0) as the main loop's own next call: the hook 0x216118 hands its caller's call over to it,
+        // returning to the loop's jal 0x216118 (ra - 8), so the loop asks the hook again when it is done. A call made
+        // from inside the hook (callGame) can switch threads in the game (Rohan's encounters do)
+        // and then never comes back to the hook, which left the main loop broken and the frame stopped. One a tick.
+        uint32_t g_tailCall = 0;
+
+        void tailCall(R5900Context *ctx, uint32_t function, uint32_t a0)
+        {
+            ctx->r[4].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(a0)));
+            ctx->r[31].ud[0] = ctx->r[31].ud[0] - 8u;
+            g_tailCall = function;
+        }
+
+        // StartEncounter 0x17f040(id).
+        void callStartEncounter(R5900Context *ctx, int32_t id) { tailCall(ctx, 0x17f040u, static_cast<uint32_t>(id)); }
 
         bool objectIs(const uint8_t *rdram, const Encounter &e, uint32_t type);
 
@@ -848,7 +928,7 @@ namespace tta
                     else
                         ++it;
             }
-            g_tailCall = false;
+            g_tailCall = 0;
             for (size_t k = 0; k < due.size(); ++k)
             {
                 const Request &r = due[k];
@@ -949,27 +1029,10 @@ namespace tta
                 }
                 for (const uint32_t want : resets)
                     for (const auto &[id, actor] : roster(rdram))
-                    {
-                        if (want != 0u && want != id)
-                            continue;
-                        int total = 0;
-                        for (uint32_t s = 0; s < 5u; ++s)
-                        {
-                            total += static_cast<int16_t>(read16(rdram, actor + kSpent + 2u * s));
-                            write16(rdram, actor + kSpent + 2u * s, 0u);
-                        }
-                        const int unspent = static_cast<int16_t>(read16(rdram, actor + kUnspent)) + total;
-                        write16(rdram, actor + kUnspent, static_cast<uint16_t>(std::clamp(unspent, 0, 0x7fff)));
-                        // The maximum HP and AP from the attributes as they are now, and HP and AP within them.
-                        callGame(rdram, ctx, rt, func_0x18cef0, {actor, 0u});
-                        const uint32_t maxHp = read32(rdram, actor + 0xd98u), maxAp = read32(rdram, actor + 0xd9cu);
-                        if (maxHp > 0u && read32(rdram, actor + 0x9cu) > maxHp)
-                            write32(rdram, actor + 0x9cu, maxHp);
-                        if (maxAp > 0u && read16(rdram, actor + 0xa5eu) > maxAp)
-                            write16(rdram, actor + 0xa5eu, static_cast<uint16_t>(maxAp));
-                        note(memberName(rdram, actor, id) + ": " + std::to_string(total) + " stat point" +
-                             (total == 1 ? "" : "s") + " back to spend (" + std::to_string(unspent) + " in all)");
-                    }
+                        if (want == 0u || want == id)
+                            resetPoints(rdram, ctx, rt, actor, id);
+                if (statsPageReset(rdram, ctx, rt, !resets.empty()) && !g_tailCall)
+                    tailCall(ctx, 0x1f3c00u, kPauseMenu); // the Stats page's details
                 static uint32_t membersFrame = 0;
                 if (g_itemsWanted.load(std::memory_order_relaxed) && (frame - membersFrame >= 15u || !resets.empty()))
                 {
@@ -1052,7 +1115,7 @@ namespace tta
                 g_groups.swap(groups);
             }
             ctx->r[2].ud[0] = 0;
-            ctx->pc = g_tailCall ? 0x17f040u : ctx->r[31].uw[0]; // StartEncounter next (callStartEncounter), else back
+            ctx->pc = g_tailCall ? g_tailCall : ctx->r[31].uw[0]; // the loop's next call (tailCall), else back
         }
 
         // ---- Command-line options ----
@@ -1304,7 +1367,8 @@ namespace tta
                         chosen.clear();
                     }
                     ImGui::TextDisabled("The points spent on attributes come back to spend again in the Stats menu (outside");
-                    ImGui::TextDisabled("battle, with the Stats screen closed). Levels, skills and equipment stay as they are.");
+                    ImGui::TextDisabled("battle). Levels, skills and equipment stay as they are. In the game, Square on the");
+                    ImGui::TextDisabled("Stats screen does the same for the character shown.");
                 }
             }
 
@@ -1417,6 +1481,22 @@ namespace tta
                 ImGui::TextDisabled("Last: %s", last.c_str());
         }
 #endif
+    }
+
+    uint32_t statsHelpText(uint8_t *rdram, uint32_t ra, uint32_t text)
+    {
+        // The Stats page's help line (0x1f4ad8 reads "cpp_attrhelp" from 0x1f4d74; it shows while no point is left to
+        // spend, else the attribute's own text), with the □ reset. The button is named in words, as the game's other
+        // texts do ("Press X to learn this ability next."): its icons ("||||s") show only in its popup box, whose code
+        // draws them where the text leaves them room (0x2fb818); elsewhere they leave a gap.
+        if (ra != 0x1f4d7cu || text < 0x100000u || text >= 0x2000000u)
+            return text;
+        std::string s;
+        for (uint32_t i = 0; i < 200u && rdram[(text + i) & 0x1ffffffu]; ++i)
+            s += static_cast<char>(rdram[(text + i) & 0x1ffffffu]);
+        s += ". Press Square to reset them.";
+        std::memcpy(rdram + kPortText, s.c_str(), s.size() + 1);
+        return kPortText;
     }
 
     void addGameOption(const std::string &spec)
