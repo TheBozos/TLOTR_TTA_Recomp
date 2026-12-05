@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-05
+
 ### Added
 - A cheat to reset characters' stat points, for trying new builds (#41): the settings window's (F2) **Cheats** tab lists the party with the points each has spent on Strength, Constitution, Dexterity, Speed and Spirit. **Reset the ticked** or **Reset everyone** gives those points back to spend again in the Stats menu; levels, skills and equipment stay as they are. Use it outside battle, with the Stats screen closed. Scripted runs: `TTA_CHEATS=reset=all` or `reset=<id>[+<id>...]`.
 
