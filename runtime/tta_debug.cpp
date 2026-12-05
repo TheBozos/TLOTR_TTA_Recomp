@@ -742,6 +742,197 @@ namespace tta
         // StartEncounter 0x17f040(id).
         void callStartEncounter(R5900Context *ctx, int32_t id) { tailCall(ctx, 0x17f040u, static_cast<uint32_t>(id)); }
 
+        // EA Apt from C, as the game reaches its menus' ActionScript: paths from the movie's root ("iMain.iMenu.m7._y"),
+        // 0x2d53e0(path, &float) reads a value, 0x2d51f8(path, f12) sets a number, 0x2d5970(function, 0, target, argc,
+        // t0..t3 strings) calls a function or a built-in method (the game calls loadMovie so), and underneath them
+        // 0x2d8950(stack, root, 0, path, 1, 1) resolves a path to its value (the undefined value *0x41a038 if none),
+        // 0x2d6f98(stack, root, 0, path, value, 1, 1) sets one. The strings go in guest RAM the game leaves unused.
+        constexpr uint32_t kAptStack = 0x418e38u, kAptUndefined = 0x41a038u, kAptText = 0xfe800u, kAptOut = 0xfefe0u;
+
+        struct Apt
+        {
+            uint8_t *rdram;
+            R5900Context *ctx;
+            Runtime *rt;
+            uint32_t at = kAptText;
+
+            uint32_t text(const std::string &s)
+            {
+                const uint32_t a = at;
+                std::memcpy(rdram + a, s.c_str(), s.size() + 1);
+                at = (at + static_cast<uint32_t>(s.size()) + 4u) & ~3u;
+                return a;
+            }
+            uint32_t root()
+            {
+                uint32_t r = 0;
+                callGame(rdram, ctx, rt, func_0x2d3920, {0u}, 0, &r);
+                return r;
+            }
+            // The value at a path; 0 when there is none.
+            uint32_t value(const std::string &path)
+            {
+                const uint32_t p = text(path), r = root();
+                const R5900Context saved = *ctx;
+                ctx->r[8].ud[0] = 1;
+                ctx->r[9].ud[0] = 1;
+                uint32_t v = 0;
+                callGame(rdram, ctx, rt, func_0x2d8950, {kAptStack, r, 0u, p}, 0, &v);
+                *ctx = saved;
+                return v == read32(rdram, kAptUndefined) ? 0u : v;
+            }
+            float number(const std::string &path)
+            {
+                write32(rdram, kAptOut, 0u);
+                callGame(rdram, ctx, rt, func_0x2d53e0, {text(path), kAptOut});
+                const uint32_t bits = read32(rdram, kAptOut);
+                float f;
+                std::memcpy(&f, &bits, 4);
+                return f;
+            }
+            void setNumber(const std::string &path, float f)
+            {
+                const uint32_t p = text(path);
+                const R5900Context saved = *ctx;
+                ctx->f[12] = f;
+                callGame(rdram, ctx, rt, func_0x2d51f8, {p});
+                *ctx = saved;
+            }
+            // path = value (an object: the movie's own references, such as a clip).
+            void setValue(const std::string &path, uint32_t v)
+            {
+                const uint32_t p = text(path), r = root();
+                const R5900Context saved = *ctx;
+                ctx->r[8].ud[0] = v;
+                ctx->r[9].ud[0] = 1;
+                ctx->r[10].ud[0] = 1;
+                callGame(rdram, ctx, rt, func_0x2d6f98, {kAptStack, r, 0u, p});
+                *ctx = saved;
+            }
+            void call(const std::string &function, const std::string &target, const std::vector<std::string> &args)
+            {
+                const uint32_t f = text(function), t = text(target);
+                const R5900Context saved = *ctx;
+                uint32_t n = 0;
+                for (const std::string &a : args)
+                    if (n < 4u)
+                        ctx->r[8 + n++].ud[0] = text(a);
+                callGame(rdram, ctx, rt, func_0x2d5970, {f, 0u, t, n});
+                *ctx = saved;
+            }
+        };
+
+        // The Menu page's ninth box, "Reset Stats" (#41). The page's boxes are a vector of 0x44-byte records at the
+        // pause menu's +0x1d4 (+0 the data, +4 the count: +4 the label, +8 the state "a" chosen / "ia" not, +0x30 the
+        // page it opens, 2 Stats .. 9 Co-op; 0x1f4278 fills it from the table 0x36e208), shown by the list +0x1a0 (cursor
+        // +0x28, which goes as far as the count) in the movie's clips iMain.iMenu.m0 .. m7, held in order in its
+        // iMain.mMainArray (UpdateMainItem fills mMainArray[mpai]). The box is a tenth record and a copy of m7
+        // (duplicateMovieClip) at the end of that array, below Co-op; the three groups close up by 5 units each to leave
+        // it room above the SELECT Help line. Chosen, it asks for a character as Stats does (the page handler 0x1fb7a8
+        // takes it for Stats); the character chosen gets their points back, and their Stats page opens.
+        constexpr uint32_t kMainItems = kPauseMenu + 0x1d4u, kMainList = kPauseMenu + 0x1a0u, kPartyList = kPauseMenu + 0x328u;
+        constexpr uint32_t kResetBox = 10u, kStatsBox = 2u, kRecord = 0x44u;
+        constexpr uint32_t kResetLabel = 0xfe400u;
+
+        bool resetBoxWanted() { return !env("TTA_NO_RESET_BOX"); }
+
+        uint32_t resetRecord(const uint8_t *rdram)
+        {
+            if (read32(rdram, kMainItems + 4u) != 9u)
+                return 0u;
+            const uint32_t r = read32(rdram, kMainItems) + 8u * kRecord;
+            return read32(rdram, r + 0x30u) == kResetBox || read32(rdram, r + 0x30u) == kStatsBox ? r : 0u;
+        }
+
+        // 0x1f4278(menu): the Menu page's records, then the tenth after the game's eight.
+        void buildMenuItems(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t menu = ctx->r[4].uw[0], ra = ctx->r[31].uw[0];
+            func_0x1f4278(rdram, ctx, rt);
+            if (menu != kPauseMenu || ctx->pc != ra || ctx->leaving || !resetBoxWanted() ||
+                read32(rdram, kMainItems + 4u) != 8u)
+                return;
+            // The vector's resize (its vtable's +0x1c), which grows the data as the game's own pushes do.
+            callGame(rdram, ctx, rt, func_0x338cc0, {kMainItems, 9u});
+            const uint32_t data = read32(rdram, kMainItems);
+            if (read32(rdram, kMainItems + 4u) != 9u || data < 0x100000u || data >= 0x2000000u)
+                return;
+            const std::string label = "Reset Stats";
+            std::memcpy(rdram + kResetLabel, label.c_str(), label.size() + 1);
+            const uint32_t stats = data, box = data + 8u * kRecord;
+            std::memmove(rdram + box, rdram + stats, kRecord); // the Stats box's: asks for a character
+            write32(rdram, box + 4u, kResetLabel);
+            write32(rdram, box + 8u, 0x389608u); // "ia"
+            rdram[box + 0xcu] = 0u;
+            write32(rdram, box + 0x30u, kResetBox);
+            write32(rdram, box + 0x40u, 0u);
+        }
+
+        // From the main loop while the pause menu shows: the box's clip, once a menu movie with eight is loaded.
+        void resetBoxClip(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            if (read32(rdram, kPauseMenu + 0x30u) != 2u || !resetRecord(rdram))
+                return;
+            Apt apt{rdram, ctx, rt};
+            if (!apt.value("iMain.iMenu.m7") || apt.value("iMain.iMenu.m8") || apt.number("iMain.mMainArray.length") != 8.0f)
+                return;
+            apt.call("duplicateMovieClip", "iMain.iMenu.m7", {"m8", "100"});
+            const uint32_t clip = apt.value("iMain.iMenu.m8");
+            if (!clip)
+                return;
+            // The groups (m0-2, m3-4, m5-7) 5 units closer, the box 25 below Co-op as the boxes of a group are.
+            for (int m = 3; m < 8; ++m)
+            {
+                const std::string y = "iMain.iMenu.m" + std::to_string(m) + "._y";
+                apt.setNumber(y, apt.number(y) - (m < 5 ? 5.0f : 10.0f));
+            }
+            apt.setNumber("iMain.iMenu.m8._y", apt.number("iMain.iMenu.m7._y") + 25.0f);
+            apt.setValue("iMain.mMainArray.8", clip);
+            callGame(rdram, ctx, rt, func_0x1f1b78, {kMainList, 8u}); // its label and state, as the list shows a box
+        }
+
+        // 0x1fb7a8(menu, button): the Menu page's input. The box chosen is taken for Stats (the game then asks for a
+        // character, and opens their Stats page once one is chosen), the character's points reset first.
+        void menuPageInput(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t menu = ctx->r[4].uw[0], button = ctx->r[5].uw[0] & 0xffu;
+            uint32_t box = 0;
+            if (menu == kPauseMenu && (box = resetRecord(rdram)) != 0u)
+            {
+                uint32_t confirm = 0, chosen = 0;
+                callGame(rdram, ctx, rt, func_0x1658f8, {0x12u, button}, 0, &confirm);
+                callGame(rdram, ctx, rt, func_0x1f1be0, {kMainList}, 0, &chosen);
+                if (!confirm || chosen != box)
+                    box = 0;
+            }
+            if (box)
+            {
+                write32(rdram, box + 0x30u, kStatsBox);
+                if (read32(rdram, menu + 0x324u) != 1u) // the party list has the cursor: a character chosen
+                {
+                    uint32_t entry = 0, actor = 0;
+                    callGame(rdram, ctx, rt, func_0x1f1be0, {kPartyList}, 0, &entry);
+                    if (entry >= 0x100000u && entry < 0x2000000u &&
+                        callGame(rdram, ctx, rt, func_0x194190, {kBag, read32(rdram, entry)}, 0, &actor) &&
+                        actor >= 0x100000u && actor < 0x2000000u)
+                    {
+                        uint32_t id = 0;
+                        for (const auto &[i, a] : roster(rdram))
+                            if (a == actor)
+                                id = i;
+                        resetPoints(rdram, ctx, rt, actor, id);
+                        // The party's boxes again (their HP and AP, the "Level Up" mark), the cursor kept on the
+                        // character (0x1f4868 puts it on +0xe68, which the Stats page then shows anyway).
+                        write32(rdram, menu + 0xe68u, read32(rdram, entry));
+                        callGame(rdram, ctx, rt, func_0x1f4868, {menu});
+                    }
+                }
+            }
+            func_0x1fb7a8(rdram, ctx, rt);
+            if (box)
+                write32(rdram, box + 0x30u, kResetBox);
+        }
+
         bool objectIs(const uint8_t *rdram, const Encounter &e, uint32_t type);
 
         // TTA_DEBUG_OBJDUMP=1: an encounter's object, its group's and every object carrying its placement's id, as words
@@ -911,11 +1102,64 @@ namespace tta
             callStartEncounter(ctx, host->id);
         }
 
+        // TTA_APT_PROBE=<file> (debugging the menus' Apt): lines "<game frame> get <path>...", "<frame> set <path>
+        // <number>", "<frame> setobj <path> <path of the value>", "<frame> call <function> <target> [string args]", each
+        // run once at that game frame from the main loop.
+        void aptProbe(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t frame)
+        {
+            struct Line { uint32_t at; std::vector<std::string> words; bool done; };
+            static std::vector<Line> lines = []()
+            {
+                std::vector<Line> out;
+                const char *path = env("TTA_APT_PROBE");
+                if (!path)
+                    return out;
+                FILE *f = std::fopen(path, "r");
+                if (!f)
+                    return out;
+                char buffer[4096];
+                while (std::fgets(buffer, sizeof(buffer), f))
+                {
+                    std::istringstream in(buffer);
+                    Line l{0, {}, false};
+                    std::string w;
+                    if (!(in >> l.at))
+                        continue;
+                    while (in >> w)
+                        l.words.push_back(w);
+                    if (!l.words.empty())
+                        out.push_back(l);
+                }
+                std::fclose(f);
+                return out;
+            }();
+            for (Line &l : lines)
+            {
+                if (l.done || frame < l.at)
+                    continue;
+                l.done = true;
+                Apt apt{rdram, ctx, rt};
+                const std::vector<std::string> &w = l.words;
+                if (w[0] == "get")
+                    for (size_t k = 1; k < w.size(); ++k)
+                        std::printf("[tta:aptprobe] %u get %s = %g (value %x)\n", frame, w[k].c_str(), apt.number(w[k]),
+                                    apt.value(w[k]));
+                else if (w[0] == "set" && w.size() >= 3)
+                    apt.setNumber(w[1], std::strtof(w[2].c_str(), nullptr));
+                else if (w[0] == "setobj" && w.size() >= 3)
+                    apt.setValue(w[1], apt.value(w[2]));
+                else if (w[0] == "call" && w.size() >= 3)
+                    apt.call(w[1], w[2], std::vector<std::string>(w.begin() + 3, w.end()));
+                std::fflush(stdout);
+            }
+        }
+
         // 0x216118: the graphics paths still busy (the main loop waits on it once a frame). There are none: 0. The
         // requests are served here.
         void mainLoopTick(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t frame = gameFrame(rdram);
+            aptProbe(rdram, ctx, rt, frame);
             std::vector<Request> due;
             {
                 std::lock_guard lock(g_mutex);
@@ -1033,6 +1277,9 @@ namespace tta
                             resetPoints(rdram, ctx, rt, actor, id);
                 if (statsPageReset(rdram, ctx, rt, !resets.empty()) && !g_tailCall)
                     tailCall(ctx, 0x1f3c00u, kPauseMenu); // the Stats page's details
+                if (const uint32_t box = resetRecord(rdram)) // the page's input taken it for Stats and not come back
+                    write32(rdram, box + 0x30u, kResetBox);
+                resetBoxClip(rdram, ctx, rt);
                 static uint32_t membersFrame = 0;
                 if (g_itemsWanted.load(std::memory_order_relaxed) && (frame - membersFrame >= 15u || !resets.empty()))
                 {
@@ -1595,6 +1842,8 @@ namespace tta
         }
         registry.registerFunction(0x140670, parseArguments);
         registry.registerFunction(0x216118, mainLoopTick);
+        registry.registerFunction(0x1f4278, buildMenuItems);
+        registry.registerFunction(0x1fb7a8, menuPageInput);
         registry.registerFunction(0x18c7d0, addExperience);
         if (std::getenv("TTA_DAMAGE_TRACE"))
         {
