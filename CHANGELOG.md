@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-05
+
 ### Added
 - **PC Options in the game's pause menu** (#41): a ninth box on the Menu page, below Co-op, opens a page drawn like the game's Options, with three lists:
   - **Cheats**: Infinite HP, Infinite AP and One-hit Kills (On / Off), Experience (x1 to x10), and **Reset Stats**: left and right choose a character, X gives back the points they spent on Strength, Constitution, Dexterity, Speed and Spirit, to spend again in Stats.
