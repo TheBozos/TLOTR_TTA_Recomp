@@ -4,10 +4,13 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-05
+
 ### Added
-- **PC Options in the game's pause menu** (#41): a ninth box on the Menu page, below Co-op, opens a page drawn like the game's Options, with three lists:
+- **PC Options in the game's pause menu** (#41): a ninth box on the Menu page, below Co-op, opens a page drawn like the game's Options, with these lists:
   - **Cheats**: Infinite HP, Infinite AP and One-hit Kills (On / Off), Experience (x1 to x10), and **Reset Stats**: left and right choose a character, X gives back the points they spent on Strength, Constitution, Dexterity, Speed and Spirit, to spend again in Stats.
   - **Video**: Widescreen, Display (window, borderless or full screen), Render Scale, Anti-aliasing, Texture Smoothing and Frame Rate. They apply at once and are saved, as the settings window's (F2) Apply and save.
+  - **Special Thanks**: the players who test the port and report what they find, as in the settings window's (F2) Special thanks tab.
   - **Quit Game**: closes the game after a second press of X.
 
   Left and right change a choice, X opens a list or acts, circle goes back. The cheats are the F2 window's, which shows the same choices. The three groups of the Menu page's boxes sit a little closer to leave the new one room. `TTA_NO_PC_OPTIONS=1` leaves the menu as the game has it.

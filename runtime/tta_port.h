@@ -102,6 +102,21 @@ namespace tta
     // The window build's tta.ini writer (tta_main.cpp, the F2 window's Game tab's), called by the pause menu's PC
     // Options page when it changes the widescreen. Set before the game runs.
     void setPortSettingsSaver(std::function<void()> save);
+    // Special thanks: the players who test the port and report what they find, one line each. Shown by the F2 window's
+    // Special thanks tab (tta_main.cpp) and the pause menu's PC Options page (tta_debug.cpp).
+    struct Thanks
+    {
+        const char *name, *what;
+        const char *brief; // the line in the pause menu, whose box holds two lines (about 140 characters)
+    };
+    inline constexpr const char *kThanksIntro = "To the players who test this port and take the time to report what "
+                                                "they find, with saves, videos and patience. Thank you.";
+    inline constexpr Thanks kThanks[] = {
+        {"Vaweila", "testing, and reports #3 to #10: the encounter palantir, the battle fade-in, the forest ground, "
+                    "the god rays, the lake by the gate of Moria, the widescreen culling and more",
+         "Testing, and reports #3 to #10: the encounter palantir, the battle fade-in, the forest ground, the god rays "
+         "and more"},
+    };
     // Save states: the resources the game loaded and where it placed its textures (tta_2d.cpp).
     void twoDState(bozo::state::Archive &a);
     // True during the reported frame (the 2D passes add their [tta:report] lines then).

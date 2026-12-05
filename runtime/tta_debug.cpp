@@ -907,7 +907,8 @@ namespace tta
         // description (+0xe60) under them. Its input 0x1feba8 moves the cursor (kept: the port's rows move the same),
         // turns a row's choice with left and right and acts on X (the port's own here), and goes back to the Menu page
         // on circle. The port's rows have ids from 0x100; the game's are given back when the page is left.
-        // Three levels, each within the seven rows: the top (Cheats, Video, Quit Game), Cheats and Video.
+        // Four levels, each within the seven rows: the top (Cheats, Video, Special Thanks, Quit Game), Cheats, Video and
+        // Special Thanks (tta::kThanks, as the F2 window's tab: a row a name, its line the description).
         constexpr uint32_t kOptList = kPauseMenu + 0xdf8u, kOptItems = kPauseMenu + 0xe2cu, kOptDetails = kPauseMenu + 0xe60u;
         constexpr uint32_t kOptRecord = 0x24u, kOptRows = 7u, kPcId = 0x100u;
         constexpr uint32_t kPcText = 0xf0000u, kPcTextEnd = 0xfc000u; // the rows' strings (guest RAM the game leaves unused)
@@ -923,12 +924,12 @@ namespace tta
         };
         enum PcRowId
         {
-            kRowCheats = 1, kRowVideo = 2, kRowQuit = 3,
+            kRowCheats = 1, kRowVideo = 2, kRowQuit = 3, kRowThanks = 4, kRowThanked = 31,
             kRowHp = 11, kRowAp = 12, kRowKills = 13, kRowXp = 14, kRowReset = 15,
             kRowWide = 21, kRowDisplay = 22, kRowScale = 23, kRowAa = 24, kRowSmoothing = 25, kRowRate = 26,
         };
 
-        int g_pcLevel = -1;        // -1 not shown; 0 the top, kRowCheats, kRowVideo
+        int g_pcLevel = -1;        // -1 not shown; 0 the top, kRowCheats, kRowVideo, kRowThanks
         bool g_pcShown = false;    // the Options page has shown since the box was chosen
         uint32_t g_pcWait = 0;     // main loop ticks waiting for it
         bool g_quitArmed = false;  // Quit Game pressed once
@@ -1040,6 +1041,7 @@ namespace tta
             {
                 rows.push_back({kRowCheats, RowKind::Open, "Cheats", "Infinite HP and AP, one-hit kills, stat points", {}, 0});
                 rows.push_back({kRowVideo, RowKind::Open, "Video", "Widescreen, display mode and picture quality", {}, 0});
+                rows.push_back({kRowThanks, RowKind::Open, "Special Thanks", kThanksIntro, {}, 0});
                 if (quitAvailable())
                     rows.push_back({kRowQuit, RowKind::Action, "Quit Game",
                                     g_quitArmed ? "Press X again to close the game" : "Close the game (unsaved progress is lost)", {}, 0});
@@ -1080,6 +1082,11 @@ namespace tta
                     rate.value = 2;
                 }
                 rows.push_back(rate);
+            }
+            else if (g_pcLevel == kRowThanks)
+            {
+                for (size_t i = 0; i < std::size(kThanks) && i < kOptRows; ++i)
+                    rows.push_back({kRowThanked + static_cast<int>(i), RowKind::Action, kThanks[i].name, kThanks[i].brief, {}, 0});
             }
             return rows;
         }
@@ -1335,7 +1342,7 @@ namespace tta
             }
             else if (circle && g_pcLevel > 0)
             {
-                const int back = g_pcLevel == kRowVideo ? 1 : 0; // the cursor on the row it came from
+                const int back = g_pcLevel == kRowThanks ? 2 : g_pcLevel == kRowVideo ? 1 : 0; // on the row it came from
                 g_pcLevel = 0;
                 g_pcNote.clear();
                 menuSound(rdram, ctx, rt, 0x69u);
