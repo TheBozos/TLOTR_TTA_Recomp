@@ -32,11 +32,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <initializer_list>
 #include <mutex>
 #include <sstream>
@@ -47,6 +49,11 @@
 #ifdef BOZO_SETTINGS_UI
 #include "bozo/app/settings_tabs.h"
 #include <imgui.h>
+#endif
+#ifdef TTA_WITH_WINDOW
+#include "bozo/app/video_settings.h"
+#include "bozo/app/window.h"
+#include <SDL3/SDL_events.h>
 #endif
 
 namespace tta
@@ -822,26 +829,28 @@ namespace tta
             }
         };
 
-        // The Menu page's ninth box, "Reset Stats" (#41). The page's boxes are a vector of 0x44-byte records at the
+        // The Menu page's ninth box, "PC Options" (#41). The page's boxes are a vector of 0x44-byte records at the
         // pause menu's +0x1d4 (+0 the data, +4 the count: +4 the label, +8 the state "a" chosen / "ia" not, +0x30 the
         // page it opens, 2 Stats .. 9 Co-op; 0x1f4278 fills it from the table 0x36e208), shown by the list +0x1a0 (cursor
         // +0x28, which goes as far as the count) in the movie's clips iMain.iMenu.m0 .. m7, held in order in its
         // iMain.mMainArray (UpdateMainItem fills mMainArray[mpai]). The box is a tenth record and a copy of m7
         // (duplicateMovieClip) at the end of that array, below Co-op; the three groups close up by 5 units each to leave
-        // it room above the SELECT Help line. Chosen, it asks for a character as Stats does (the page handler 0x1fb7a8
-        // takes it for Stats); the character chosen gets their points back, and their Stats page opens.
-        constexpr uint32_t kMainItems = kPauseMenu + 0x1d4u, kMainList = kPauseMenu + 0x1a0u, kPartyList = kPauseMenu + 0x328u;
-        constexpr uint32_t kResetBox = 10u, kStatsBox = 2u, kRecord = 0x44u;
-        constexpr uint32_t kResetLabel = 0xfe400u;
+        // it room above the SELECT Help line. Chosen, it opens the Options page (the page handler 0x1fb7a8 takes it for
+        // Options) with the port's rows in place of the game's (pcInstall).
+        constexpr uint32_t kMainItems = kPauseMenu + 0x1d4u, kMainList = kPauseMenu + 0x1a0u;
+        constexpr uint32_t kPcBox = 10u, kOptionsPage = 8u, kRecord = 0x44u;
+        constexpr uint32_t kPcBoxLabel = 0xfe400u;
+        // The game's own strings "a", "ia" and "".
+        constexpr uint32_t kTextA = 0x38bcc8u, kTextIa = 0x389608u, kTextEmpty = 0x3852c0u;
 
-        bool resetBoxWanted() { return !env("TTA_NO_RESET_BOX"); }
+        bool pcOptionsWanted() { return !env("TTA_NO_PC_OPTIONS"); }
 
-        uint32_t resetRecord(const uint8_t *rdram)
+        uint32_t pcBoxRecord(const uint8_t *rdram)
         {
             if (read32(rdram, kMainItems + 4u) != 9u)
                 return 0u;
             const uint32_t r = read32(rdram, kMainItems) + 8u * kRecord;
-            return read32(rdram, r + 0x30u) == kResetBox || read32(rdram, r + 0x30u) == kStatsBox ? r : 0u;
+            return read32(rdram, r + 0x30u) == kPcBox || read32(rdram, r + 0x30u) == kOptionsPage ? r : 0u;
         }
 
         // 0x1f4278(menu): the Menu page's records, then the tenth after the game's eight.
@@ -849,7 +858,7 @@ namespace tta
         {
             const uint32_t menu = ctx->r[4].uw[0], ra = ctx->r[31].uw[0];
             func_0x1f4278(rdram, ctx, rt);
-            if (menu != kPauseMenu || ctx->pc != ra || ctx->leaving || !resetBoxWanted() ||
+            if (menu != kPauseMenu || ctx->pc != ra || ctx->leaving || !pcOptionsWanted() ||
                 read32(rdram, kMainItems + 4u) != 8u)
                 return;
             // The vector's resize (its vtable's +0x1c), which grows the data as the game's own pushes do.
@@ -857,21 +866,21 @@ namespace tta
             const uint32_t data = read32(rdram, kMainItems);
             if (read32(rdram, kMainItems + 4u) != 9u || data < 0x100000u || data >= 0x2000000u)
                 return;
-            const std::string label = "Reset Stats";
-            std::memcpy(rdram + kResetLabel, label.c_str(), label.size() + 1);
-            const uint32_t stats = data, box = data + 8u * kRecord;
-            std::memmove(rdram + box, rdram + stats, kRecord); // the Stats box's: asks for a character
-            write32(rdram, box + 4u, kResetLabel);
-            write32(rdram, box + 8u, 0x389608u); // "ia"
+            const std::string label = "PC Options";
+            std::memcpy(rdram + kPcBoxLabel, label.c_str(), label.size() + 1);
+            const uint32_t options = data + 6u * kRecord, box = data + 8u * kRecord;
+            std::memmove(rdram + box, rdram + options, kRecord); // the Options box's
+            write32(rdram, box + 4u, kPcBoxLabel);
+            write32(rdram, box + 8u, kTextIa);
             rdram[box + 0xcu] = 0u;
-            write32(rdram, box + 0x30u, kResetBox);
+            write32(rdram, box + 0x30u, kPcBox);
             write32(rdram, box + 0x40u, 0u);
         }
 
         // From the main loop while the pause menu shows: the box's clip, once a menu movie with eight is loaded.
-        void resetBoxClip(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        void pcBoxClip(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
-            if (read32(rdram, kPauseMenu + 0x30u) != 2u || !resetRecord(rdram))
+            if (read32(rdram, kPauseMenu + 0x30u) != 2u || !pcBoxRecord(rdram))
                 return;
             Apt apt{rdram, ctx, rt};
             if (!apt.value("iMain.iMenu.m7") || apt.value("iMain.iMenu.m8") || apt.number("iMain.mMainArray.length") != 8.0f)
@@ -891,13 +900,462 @@ namespace tta
             callGame(rdram, ctx, rt, func_0x1f1b78, {kMainList, 8u}); // its label and state, as the list shows a box
         }
 
-        // 0x1fb7a8(menu, button): the Menu page's input. The box chosen is taken for Stats (the game then asks for a
-        // character, and opens their Stats page once one is chosen), the character's points reset first.
+        // The PC Options page: the game's Options page (page 8) showing the port's rows. Its rows are a vector of
+        // 0x24-byte records at the pause menu's +0xe2c (+0 the id, +4 1 when the row has two choices, +8 the choice
+        // shown, +0xc the label, +0x10 the state, +0x14 / +0x18 the two choices, +0x1c the description, +0x20 a single
+        // value: the difficulty's), shown by the list +0xdf8 in the clips iOptions.iMenu.o0 .. o6 (seven rows), the
+        // description (+0xe60) under them. Its input 0x1feba8 moves the cursor (kept: the port's rows move the same),
+        // turns a row's choice with left and right and acts on X (the port's own here), and goes back to the Menu page
+        // on circle. The port's rows have ids from 0x100; the game's are given back when the page is left.
+        // Three levels, each within the seven rows: the top (Cheats, Video, Quit Game), Cheats and Video.
+        constexpr uint32_t kOptList = kPauseMenu + 0xdf8u, kOptItems = kPauseMenu + 0xe2cu, kOptDetails = kPauseMenu + 0xe60u;
+        constexpr uint32_t kOptRecord = 0x24u, kOptRows = 7u, kPcId = 0x100u;
+        constexpr uint32_t kPcText = 0xf0000u, kPcTextEnd = 0xfc000u; // the rows' strings (guest RAM the game leaves unused)
+
+        enum class RowKind { Open, Toggle, Value, Action };
+        struct PcRow
+        {
+            int id;
+            RowKind kind;
+            std::string label, desc;
+            std::vector<std::string> values;
+            int value;
+        };
+        enum PcRowId
+        {
+            kRowCheats = 1, kRowVideo = 2, kRowQuit = 3,
+            kRowHp = 11, kRowAp = 12, kRowKills = 13, kRowXp = 14, kRowReset = 15,
+            kRowWide = 21, kRowDisplay = 22, kRowScale = 23, kRowAa = 24, kRowSmoothing = 25, kRowRate = 26,
+        };
+
+        int g_pcLevel = -1;        // -1 not shown; 0 the top, kRowCheats, kRowVideo
+        bool g_pcShown = false;    // the Options page has shown since the box was chosen
+        uint32_t g_pcWait = 0;     // main loop ticks waiting for it
+        bool g_quitArmed = false;  // Quit Game pressed once
+        int g_resetMember = 0;     // Reset Stats: the character chosen (in roster order)
+        std::string g_pcNote;      // the description of the row under the cursor after an action
+        std::vector<uint8_t> g_gameOptions; // the game's own rows while the port's show
+        std::function<void()> g_savePortSettings;
+
+        constexpr int kXp[] = {100, 200, 300, 500, 1000};
+        constexpr float kScales[] = {0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
+        constexpr int kAntiAliasing[] = {0, 2, 4, 8};
+        constexpr int kSmoothing[] = {0, 1, 2, 4, 8, 16};
+
+        // The Video rows' choices: the F2 window's Video tab's (bozo::app::video), the widescreen its Game tab's.
+        struct VideoChoice
+        {
+            bool wide = false;
+            int display = 0; // 0 in a window, 1 borderless, 2 full screen
+            int scale = 2, antiAliasing = 0, smoothing = 0;
+            int rate = 0; // 0 the game's 60, -1 the monitor's, n that many a second
+        };
+        VideoChoice g_video;
+
+        template <typename T, size_t N> int indexOf(const T (&list)[N], T value)
+        {
+            for (size_t i = 0; i < N; ++i)
+                if (list[i] == value)
+                    return static_cast<int>(i);
+            return 0;
+        }
+
+        void loadVideo()
+        {
+            g_video.wide = widescreen();
+#ifdef TTA_WITH_WINDOW
+            const bozo::app::video::Settings s = bozo::app::video::shared().applied;
+            using bozo::app::video::WindowMode;
+            g_video.display = s.mode == WindowMode::Borderless ? 1 : s.mode == WindowMode::Fullscreen ? 2 : 0;
+            g_video.scale = 2;
+            for (int i = 0; i < 5; ++i)
+                if (std::fabs(s.renderScale - kScales[i]) < 0.01f)
+                    g_video.scale = i;
+            g_video.antiAliasing = indexOf(kAntiAliasing, s.antiAliasing);
+            g_video.smoothing = indexOf(kSmoothing, s.textureSmoothing);
+            g_video.rate = s.frameRate;
+#endif
+        }
+
+        void applyVideo(int row)
+        {
+            if (row == kRowWide)
+            {
+                setWidescreen(g_video.wide);
+#ifdef TTA_WITH_WINDOW
+                bozo::app::setPictureAspect(g_video.wide ? 16.0f / 9.0f : 4.0f / 3.0f);
+#endif
+                if (g_savePortSettings)
+                    g_savePortSettings();
+                return;
+            }
+#ifdef TTA_WITH_WINDOW
+            const bozo::app::video::Shared shared = bozo::app::video::shared();
+            if (!shared.open)
+                return;
+            using bozo::app::video::WindowMode;
+            bozo::app::video::Settings s = shared.applied;
+            const auto [monitorWidth, monitorHeight] = shared.monitor;
+            if (row == kRowDisplay)
+            {
+                const WindowMode was = s.mode;
+                s.mode = g_video.display == 1 ? WindowMode::Borderless : g_video.display == 2 ? WindowMode::Fullscreen : WindowMode::Windowed;
+                if (s.mode == WindowMode::Fullscreen && monitorWidth > 0)
+                {
+                    s.width = monitorWidth;
+                    s.height = monitorHeight;
+                }
+                else if (s.mode == WindowMode::Windowed && was != WindowMode::Windowed && monitorHeight > 0)
+                {
+                    // Out of full screen: a 4:3 window three quarters of the monitor's height.
+                    s.height = monitorHeight * 3 / 4;
+                    s.width = s.height * 4 / 3;
+                }
+            }
+            s.renderScale = kScales[g_video.scale];
+            s.antiAliasing = kAntiAliasing[g_video.antiAliasing];
+            s.textureSmoothing = kSmoothing[g_video.smoothing];
+            s.frameRate = g_video.rate;
+            bozo::app::video::post(s, true); // applied at the window's next frame and saved to video.ini, as F2's Apply and save
+#else
+            (void)row;
+#endif
+        }
+
+        bool quitAvailable()
+        {
+#ifdef TTA_WITH_WINDOW
+            return true;
+#else
+            return false;
+#endif
+        }
+
+        std::vector<PcRow> pcRows(const uint8_t *rdram)
+        {
+            std::vector<PcRow> rows;
+            const auto toggle = [&](int id, const char *label, const char *desc, bool on)
+            { rows.push_back({id, RowKind::Toggle, label, desc, {"On", "Off"}, on ? 0 : 1}); };
+            if (g_pcLevel == 0)
+            {
+                rows.push_back({kRowCheats, RowKind::Open, "Cheats", "Infinite HP and AP, one-hit kills, stat points", {}, 0});
+                rows.push_back({kRowVideo, RowKind::Open, "Video", "Widescreen, display mode and picture quality", {}, 0});
+                if (quitAvailable())
+                    rows.push_back({kRowQuit, RowKind::Action, "Quit Game",
+                                    g_quitArmed ? "Press X again to close the game" : "Close the game (unsaved progress is lost)", {}, 0});
+            }
+            else if (g_pcLevel == kRowCheats)
+            {
+                toggle(kRowHp, "Infinite HP", "The party ignores battle damage", g_infiniteHp.load());
+                toggle(kRowAp, "Infinite AP", "Skills and spells cost no AP", g_infiniteAp.load());
+                toggle(kRowKills, "One-hit Kills", "Any blow that lands fells the enemy", g_oneHitKills.load());
+                rows.push_back({kRowXp, RowKind::Value, "Experience", "Each battle's experience multiplied",
+                                {"x1", "x2", "x3", "x5", "x10"}, indexOf(kXp, g_xpPercent.load())});
+                PcRow reset{kRowReset, RowKind::Value, "Reset Stats", "", {}, 0};
+                for (const auto &[id, actor] : roster(rdram))
+                    reset.values.push_back(memberName(rdram, actor, id));
+                if (!reset.values.empty())
+                {
+                    reset.value = std::clamp(g_resetMember, 0, static_cast<int>(reset.values.size()) - 1);
+                    reset.desc = "X gives " + reset.values[static_cast<size_t>(reset.value)] + " back the stat points spent";
+                    rows.push_back(reset);
+                }
+            }
+            else if (g_pcLevel == kRowVideo)
+            {
+                toggle(kRowWide, "Widescreen", "A 16:9 picture, the 3D a third wider", g_video.wide);
+                rows.push_back({kRowDisplay, RowKind::Value, "Display", "In a window, borderless or full screen",
+                                {"Window", "Borderless", "Full Screen"}, g_video.display});
+                rows.push_back({kRowScale, RowKind::Value, "Render Scale", "The 3D's resolution against the window's",
+                                {"50%", "75%", "100%", "150%", "200%"}, g_video.scale});
+                rows.push_back({kRowAa, RowKind::Value, "Anti-aliasing", "Smoother edges (MSAA)", {"Off", "2x", "4x", "8x"},
+                                g_video.antiAliasing});
+                rows.push_back({kRowSmoothing, RowKind::Value, "Texture Smoothing", "Distant textures without the shimmer",
+                                {"Off", "Trilinear", "2x", "4x", "8x", "16x"}, g_video.smoothing});
+                PcRow rate{kRowRate, RowKind::Value, "Frame Rate", "Above 60, frames drawn between the game's",
+                           {"60", "Monitor"}, g_video.rate == -1 ? 1 : 0};
+                if (g_video.rate > 0)
+                {
+                    rate.values.push_back(std::to_string(g_video.rate));
+                    rate.value = 2;
+                }
+                rows.push_back(rate);
+            }
+            return rows;
+        }
+
+        // A row's choice changed (left / right).
+        void pcSet(int id, int v)
+        {
+            switch (id)
+            {
+            case kRowHp: g_infiniteHp = v == 0; break;
+            case kRowAp: g_infiniteAp = v == 0; break;
+            case kRowKills: g_oneHitKills = v == 0; break;
+            case kRowXp: g_xpPercent = kXp[v]; break;
+            case kRowReset: g_resetMember = v; break;
+            case kRowWide: g_video.wide = v == 0; break;
+            case kRowDisplay: g_video.display = v; break;
+            case kRowScale: g_video.scale = v; break;
+            case kRowAa: g_video.antiAliasing = v; break;
+            case kRowSmoothing: g_video.smoothing = v; break;
+            case kRowRate: g_video.rate = v == 1 ? -1 : v == 2 ? g_video.rate : 0; break;
+            default: return;
+            }
+            if (id >= kRowWide)
+                applyVideo(id);
+        }
+
+        bool pcRowsShown(const uint8_t *rdram)
+        {
+            const uint32_t data = read32(rdram, kOptItems);
+            return read32(rdram, kOptItems + 4u) > 0u && data >= 0x100000u && data < 0x2000000u &&
+                   read32(rdram, data) >= kPcId;
+        }
+
+        // The page's rows, labels, choices and description again, and the rows past the last hidden.
+        void refreshOptionRows(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t rows)
+        {
+            Apt apt{rdram, ctx, rt};
+            apt.call("UpdateOptionsItems", "iOptions", {});
+            const uint32_t data = read32(rdram, kOptItems), cursor = read32(rdram, kOptList + 0x28u);
+            if (cursor < rows)
+            {
+                write32(rdram, kOptDetails, read32(rdram, data + cursor * kOptRecord + 0x1cu));
+                apt.call("UpdateOptionsDetails", "iOptions", {});
+            }
+            for (uint32_t i = 0; i < kOptRows; ++i)
+                apt.setNumber("iOptions.iMenu.o" + std::to_string(i) + "._visible", i < rows ? 1.0f : 0.0f);
+        }
+
+        // The port's rows (pcRows) in the page's vector, the cursor on `cursor`; the game's kept the first time.
+        void pcInstall(uint8_t *rdram, R5900Context *ctx, Runtime *rt, int cursor)
+        {
+            const std::vector<PcRow> rows = pcRows(rdram);
+            const uint32_t n = static_cast<uint32_t>(std::min<size_t>(rows.size(), kOptRows));
+            if (!pcRowsShown(rdram))
+            {
+                const uint32_t data = read32(rdram, kOptItems), count = read32(rdram, kOptItems + 4u);
+                if (data < 0x100000u || data >= 0x2000000u || count > 32u)
+                    return;
+                g_gameOptions.assign(rdram + data, rdram + data + count * kOptRecord);
+            }
+            callGame(rdram, ctx, rt, func_0x337850, {kOptItems, n}); // the vector's resize (its vtable's +0x1c)
+            const uint32_t data = read32(rdram, kOptItems);
+            if (read32(rdram, kOptItems + 4u) != n || n == 0u)
+                return;
+            cursor = std::clamp(cursor, 0, static_cast<int>(n) - 1);
+            uint32_t at = kPcText;
+            const auto put = [&](const std::string &s)
+            {
+                if (at + s.size() + 1u >= kPcTextEnd)
+                    return kTextEmpty;
+                const uint32_t a = at;
+                std::memcpy(rdram + a, s.c_str(), s.size() + 1);
+                at = (at + static_cast<uint32_t>(s.size()) + 4u) & ~3u;
+                return a;
+            };
+            for (uint32_t k = 0; k < n; ++k)
+            {
+                const PcRow &row = rows[k];
+                const uint32_t rec = data + k * kOptRecord;
+                const bool choices = row.kind == RowKind::Toggle || row.kind == RowKind::Value;
+                write32(rdram, rec, kPcId + static_cast<uint32_t>(row.id));
+                write32(rdram, rec + 4u, choices ? 1u : 0u);
+                write32(rdram, rec + 8u, row.kind == RowKind::Toggle ? static_cast<uint32_t>(row.value) : 0u);
+                write32(rdram, rec + 0xcu, put(row.label));
+                write32(rdram, rec + 0x10u, static_cast<int>(k) == cursor ? kTextA : kTextIa);
+                // Two choices side by side (On, Off), or a value alone in the first.
+                const std::string first = row.kind == RowKind::Toggle ? row.values[0]
+                                          : row.kind == RowKind::Value ? row.values[static_cast<size_t>(row.value)] : "";
+                write32(rdram, rec + 0x14u, first.empty() ? kTextEmpty : put(first));
+                write32(rdram, rec + 0x18u, row.kind == RowKind::Toggle ? put(row.values[1]) : kTextEmpty);
+                write32(rdram, rec + 0x1cu, put(static_cast<int>(k) == cursor && !g_pcNote.empty() ? g_pcNote : row.desc));
+                write32(rdram, rec + 0x20u, kTextEmpty);
+            }
+            write32(rdram, kOptList + 0x28u, static_cast<uint32_t>(cursor));
+            rdram[kOptList + 0x2cu] = 0u;
+            refreshOptionRows(rdram, ctx, rt, n);
+        }
+
+        // The game's rows given back (the page left, or the menu closed: `refresh` false, its movie gone).
+        void pcRestore(uint8_t *rdram, R5900Context *ctx, Runtime *rt, bool refresh)
+        {
+            if (!pcRowsShown(rdram) || g_gameOptions.empty())
+                return;
+            const uint32_t n = static_cast<uint32_t>(g_gameOptions.size() / kOptRecord);
+            callGame(rdram, ctx, rt, func_0x337850, {kOptItems, n});
+            const uint32_t data = read32(rdram, kOptItems);
+            if (read32(rdram, kOptItems + 4u) != n)
+                return;
+            std::memcpy(rdram + data, g_gameOptions.data(), g_gameOptions.size());
+            for (uint32_t k = 0; k < n; ++k)
+                write32(rdram, data + k * kOptRecord + 0x10u, k == 0u ? kTextA : kTextIa);
+            write32(rdram, kOptList + 0x28u, 0u);
+            g_gameOptions.clear();
+            if (refresh)
+                refreshOptionRows(rdram, ctx, rt, kOptRows);
+        }
+
+        // From the main loop: the port's rows in once the page shows, the game's back once it is left.
+        void pcOptionsTick(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            if (g_pcLevel < 0)
+                return;
+            if (env("TTA_PC_TRACE"))
+                std::printf("[tta:pc] level %d open %u page %u shown %d rows %d count %u data %x id0 %x o6 %x\n", g_pcLevel,
+                            read32(rdram, kPauseMenu + 0x30u), read32(rdram, kPauseMenu + 0x304u), g_pcShown,
+                            pcRowsShown(rdram), read32(rdram, kOptItems + 4u), read32(rdram, kOptItems),
+                            read32(rdram, read32(rdram, kOptItems)), Apt{rdram, ctx, rt}.value("iOptions.iMenu.o6"));
+            const bool open = read32(rdram, kPauseMenu + 0x30u) == 2u;
+            // The page's id (+0x304) passes through others while the page bar slides, and reads the Menu page's for a
+            // tick as the Options page comes: the page is left once it has stayed another for a third of a second.
+            static uint32_t away = 0;
+            if (!open || read32(rdram, kPauseMenu + 0x304u) != kOptionsPage)
+            {
+                ++away;
+                if (!open || (g_pcShown && away > 20u) || ++g_pcWait > 600u)
+                {
+                    pcRestore(rdram, ctx, rt, open);
+                    // Back on the Menu page (circle), the cursor on the box rather than on Options (the game finds the
+                    // box to show by the page left).
+                    if (open && g_pcShown && read32(rdram, kPauseMenu + 0x304u) == 1u && pcBoxRecord(rdram))
+                        callGame(rdram, ctx, rt, func_0x1f1a30, {kMainList, 8u});
+                    g_pcLevel = -1;
+                    away = 0;
+                }
+                return;
+            }
+            away = 0;
+            Apt apt{rdram, ctx, rt};
+            if (!apt.value("iOptions.iMenu.o6"))
+                return;
+            g_pcShown = true;
+            if (!pcRowsShown(rdram)) // first, or the game built its own again
+                pcInstall(rdram, ctx, rt, 0);
+        }
+
+        void menuSound(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t sound)
+        {
+            write32(rdram, kPortZero, 0u);
+            callGame(rdram, ctx, rt, func_0x1aec98, {0xaf0u, sound, 3u, kPortZero, 0u, 0xffffffffu, 0xffffffffu});
+        }
+
+        void quitGame()
+        {
+            note("Quit Game (PC Options)");
+#ifdef TTA_WITH_WINDOW
+            SDL_Event event{};
+            event.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&event);
+#endif
+        }
+
+        // 0x1feba8(menu, button): the Options page's input; the port's own while its rows show.
+        void optionsPageInput(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t menu = ctx->r[4].uw[0], button = ctx->r[5].uw[0] & 0xffu, ra = ctx->r[31].uw[0];
+            if (g_pcLevel < 0 || menu != kPauseMenu || !pcRowsShown(rdram))
+            {
+                func_0x1feba8(rdram, ctx, rt);
+                return;
+            }
+            const auto is = [&](uint32_t action)
+            {
+                uint32_t r = 0;
+                callGame(rdram, ctx, rt, func_0x1658f8, {action, button}, 0, &r);
+                return r != 0u;
+            };
+            if (is(0x1au) || is(0x1bu)) // up, down: the game's own
+            {
+                const bool stale = g_quitArmed || !g_pcNote.empty();
+                g_quitArmed = false;
+                g_pcNote.clear();
+                func_0x1feba8(rdram, ctx, rt);
+                if (stale && ctx->pc == ra)
+                    pcInstall(rdram, ctx, rt, static_cast<int>(read32(rdram, kOptList + 0x28u)));
+                return;
+            }
+            const bool left = is(0x1cu), right = is(0x1du), cross = is(0x12u), circle = is(0x13u);
+            const int cursor = static_cast<int>(read32(rdram, kOptList + 0x28u));
+            std::vector<PcRow> rows = pcRows(rdram);
+            if (!(left || right || cross || circle) || cursor >= static_cast<int>(rows.size()))
+            {
+                ctx->pc = ra;
+                return;
+            }
+            const PcRow &row = rows[static_cast<size_t>(cursor)];
+            if (left || right)
+            {
+                const int v = row.value + (left ? -1 : 1);
+                if ((row.kind == RowKind::Toggle || row.kind == RowKind::Value) && v >= 0 &&
+                    v < static_cast<int>(row.values.size()))
+                {
+                    pcSet(row.id, v);
+                    g_pcNote.clear();
+                    menuSound(rdram, ctx, rt, 0x6bu);
+                    pcInstall(rdram, ctx, rt, cursor);
+                }
+            }
+            else if (cross)
+            {
+                if (row.kind == RowKind::Open)
+                {
+                    g_pcLevel = row.id;
+                    if (row.id == kRowVideo)
+                        loadVideo();
+                    menuSound(rdram, ctx, rt, 0x6au);
+                    pcInstall(rdram, ctx, rt, 0);
+                }
+                else if (row.id == kRowQuit)
+                {
+                    menuSound(rdram, ctx, rt, 0x6au);
+                    if (g_quitArmed)
+                        quitGame();
+                    else
+                    {
+                        g_quitArmed = true;
+                        pcInstall(rdram, ctx, rt, cursor);
+                    }
+                }
+                else if (row.id == kRowReset)
+                {
+                    const auto members = roster(rdram);
+                    if (row.value < static_cast<int>(members.size()))
+                    {
+                        const auto &[id, actor] = members[static_cast<size_t>(row.value)];
+                        const int back = resetPoints(rdram, ctx, rt, actor, id);
+                        g_pcNote = row.values[static_cast<size_t>(row.value)] + ": " + std::to_string(back) + " point" +
+                                   (back == 1 ? "" : "s") + " back to spend in Stats";
+                        callGame(rdram, ctx, rt, func_0x1f4868, {kPauseMenu}); // the Menu page's party boxes again
+                        menuSound(rdram, ctx, rt, 0x6au);
+                        pcInstall(rdram, ctx, rt, cursor);
+                    }
+                }
+            }
+            else if (circle && g_pcLevel > 0)
+            {
+                const int back = g_pcLevel == kRowVideo ? 1 : 0; // the cursor on the row it came from
+                g_pcLevel = 0;
+                g_pcNote.clear();
+                menuSound(rdram, ctx, rt, 0x69u);
+                pcInstall(rdram, ctx, rt, back);
+            }
+            else if (circle)
+            {
+                g_quitArmed = false;
+                func_0x1feba8(rdram, ctx, rt); // back to the Menu page; the main loop then gives the game's rows back
+                return;
+            }
+            ctx->pc = ra;
+        }
+
+        // 0x1fb7a8(menu, button): the Menu page's input. The box chosen is taken for Options, the PC Options page asked.
         void menuPageInput(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t menu = ctx->r[4].uw[0], button = ctx->r[5].uw[0] & 0xffu;
             uint32_t box = 0;
-            if (menu == kPauseMenu && (box = resetRecord(rdram)) != 0u)
+            if (menu == kPauseMenu && (box = pcBoxRecord(rdram)) != 0u)
             {
                 uint32_t confirm = 0, chosen = 0;
                 callGame(rdram, ctx, rt, func_0x1658f8, {0x12u, button}, 0, &confirm);
@@ -907,30 +1365,16 @@ namespace tta
             }
             if (box)
             {
-                write32(rdram, box + 0x30u, kStatsBox);
-                if (read32(rdram, menu + 0x324u) != 1u) // the party list has the cursor: a character chosen
-                {
-                    uint32_t entry = 0, actor = 0;
-                    callGame(rdram, ctx, rt, func_0x1f1be0, {kPartyList}, 0, &entry);
-                    if (entry >= 0x100000u && entry < 0x2000000u &&
-                        callGame(rdram, ctx, rt, func_0x194190, {kBag, read32(rdram, entry)}, 0, &actor) &&
-                        actor >= 0x100000u && actor < 0x2000000u)
-                    {
-                        uint32_t id = 0;
-                        for (const auto &[i, a] : roster(rdram))
-                            if (a == actor)
-                                id = i;
-                        resetPoints(rdram, ctx, rt, actor, id);
-                        // The party's boxes again (their HP and AP, the "Level Up" mark), the cursor kept on the
-                        // character (0x1f4868 puts it on +0xe68, which the Stats page then shows anyway).
-                        write32(rdram, menu + 0xe68u, read32(rdram, entry));
-                        callGame(rdram, ctx, rt, func_0x1f4868, {menu});
-                    }
-                }
+                write32(rdram, box + 0x30u, kOptionsPage);
+                g_pcLevel = 0;
+                g_pcShown = false;
+                g_pcWait = 0;
+                g_quitArmed = false;
+                g_pcNote.clear();
             }
             func_0x1fb7a8(rdram, ctx, rt);
             if (box)
-                write32(rdram, box + 0x30u, kResetBox);
+                write32(rdram, box + 0x30u, kPcBox);
         }
 
         bool objectIs(const uint8_t *rdram, const Encounter &e, uint32_t type);
@@ -1277,9 +1721,10 @@ namespace tta
                             resetPoints(rdram, ctx, rt, actor, id);
                 if (statsPageReset(rdram, ctx, rt, !resets.empty()) && !g_tailCall)
                     tailCall(ctx, 0x1f3c00u, kPauseMenu); // the Stats page's details
-                if (const uint32_t box = resetRecord(rdram)) // the page's input taken it for Stats and not come back
-                    write32(rdram, box + 0x30u, kResetBox);
-                resetBoxClip(rdram, ctx, rt);
+                if (const uint32_t box = pcBoxRecord(rdram)) // the page's input taken it for Options and not come back
+                    write32(rdram, box + 0x30u, kPcBox);
+                pcBoxClip(rdram, ctx, rt);
+                pcOptionsTick(rdram, ctx, rt);
                 static uint32_t membersFrame = 0;
                 if (g_itemsWanted.load(std::memory_order_relaxed) && (frame - membersFrame >= 15u || !resets.empty()))
                 {
@@ -1730,6 +2175,8 @@ namespace tta
 #endif
     }
 
+    void setPortSettingsSaver(std::function<void()> save) { g_savePortSettings = std::move(save); }
+
     uint32_t statsHelpText(uint8_t *rdram, uint32_t ra, uint32_t text)
     {
         // The Stats page's help line (0x1f4ad8 reads "cpp_attrhelp" from 0x1f4d74; it shows while no point is left to
@@ -1844,6 +2291,7 @@ namespace tta
         registry.registerFunction(0x216118, mainLoopTick);
         registry.registerFunction(0x1f4278, buildMenuItems);
         registry.registerFunction(0x1fb7a8, menuPageInput);
+        registry.registerFunction(0x1feba8, optionsPageInput);
         registry.registerFunction(0x18c7d0, addExperience);
         if (std::getenv("TTA_DAMAGE_TRACE"))
         {
