@@ -308,20 +308,12 @@ int main(int argc, char **argv)
                                        savePortSettings();
                                    ImGui::TextDisabled("The music, voices and effects together. Applies at once.");
                                });
-    // The F2 window's Special thanks tab: the players who test the port and report what they find. One line each.
-    struct Thanks
-    {
-        const char *name, *what;
-    };
-    static constexpr Thanks kThanks[] = {
-        {"Vaweila", "testing, and reports #3 to #10: the encounter palantir, the battle fade-in, the forest ground, "
-                    "the god rays, the lake by the gate of Moria, the widescreen culling and more"},
-    };
+    // The F2 window's Special thanks tab (the list: tta::kThanks, tta_port.h).
     bozo::app::ui::registerTab("Special thanks",
                                []
                                {
-                                   ImGui::TextWrapped("To the players who test this port and take the time to report what "
-                                                      "they find, with saves, videos and patience. Thank you.");
+                                   using tta::Thanks, tta::kThanks;
+                                   ImGui::TextWrapped("%s", tta::kThanksIntro);
                                    ImGui::Spacing();
                                    ImGui::Separator();
                                    ImGui::Spacing();
