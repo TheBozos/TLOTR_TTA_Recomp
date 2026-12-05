@@ -1382,13 +1382,16 @@ namespace tta
         // 0x2d5970(function, ?, target path, argc, args...), TTA_BIND_TRACE=1 the ActionScript reads of the game's bound
         // variables 0x2d2190(object, "tag_name", &type, &value) (the combat HUD's table 0x395460: ht = the hint text at
         // menu+0x37c, con, hp, ap, md0 ...).
-        void stringTrace(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        // The lookup itself is always hooked: the port changes some of the strings (statsHelpText).
+        void stringLookup(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
+            static const bool trace = env("TTA_STR_TRACE") != nullptr;
             const uint32_t ra = ctx->r[31].uw[0], key = ctx->r[4].uw[0];
-            const std::string k = guestString(rdram, key);
+            const std::string k = trace ? guestString(rdram, key) : std::string();
             func_0x190a68(rdram, ctx, rt);
+            ctx->r[2].ud[0] = statsHelpText(rdram, ra, ctx->r[2].uw[0]);
             static std::set<std::string> seen;
-            if (seen.insert(k).second)
+            if (trace && seen.insert(k).second)
                 std::printf("[tta:str] frame %u from %x \"%s\" -> %x \"%s\"\n", frame(rdram), ra, k.c_str(), ctx->r[2].uw[0],
                             guestString(rdram, ctx->r[2].uw[0]).c_str());
             ctx->pc = ra;
@@ -1529,8 +1532,7 @@ namespace tta
     void installTwoD(bozo::port::Registry &registry)
     {
         registry.registerFunction(0x1bbea0, layoutString);
-        if (env("TTA_STR_TRACE"))
-            registry.registerFunction(0x190a68, stringTrace);
+        registry.registerFunction(0x190a68, stringLookup);
         if (env("TTA_APT_TRACE"))
             registry.registerFunction(0x2d5970, aptCallTrace);
         if (env("TTA_BIND_TRACE") || env("TTA_BIND_SET"))

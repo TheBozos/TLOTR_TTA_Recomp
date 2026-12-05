@@ -4,6 +4,15 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- **PC Options in the game's pause menu** (#41): a ninth box on the Menu page, below Co-op, opens a page drawn like the game's Options, with three lists:
+  - **Cheats**: Infinite HP, Infinite AP and One-hit Kills (On / Off), Experience (x1 to x10), and **Reset Stats**: left and right choose a character, X gives back the points they spent on Strength, Constitution, Dexterity, Speed and Spirit, to spend again in Stats.
+  - **Video**: Widescreen, Display (window, borderless or full screen), Render Scale, Anti-aliasing, Texture Smoothing and Frame Rate. They apply at once and are saved, as the settings window's (F2) Apply and save.
+  - **Quit Game**: closes the game after a second press of X.
+
+  Left and right change a choice, X opens a list or acts, circle goes back. The cheats are the F2 window's, which shows the same choices. The three groups of the Menu page's boxes sit a little closer to leave the new one room. `TTA_NO_PC_OPTIONS=1` leaves the menu as the game has it.
+- The stat points reset is in the game's own Stats screen too (#41): press **Square** there and the character shown gets back the points spent on Strength, Constitution, Dexterity, Speed and Spirit, ready to spend again on the same screen. The screen's help line says so ("Press Square to reset them.") while there are no points to spend. Points added but not yet confirmed are dropped with the rest. The F2 window's reset now also works with the Stats screen open, which then shows the points back.
+
 ## [0.1.9] - 2026-12-05
 
 ### Added

@@ -247,6 +247,7 @@ int main(int argc, char **argv)
              << "skip_logos = " << (tta::skippableLogos() ? "on" : "off") << "\n"
              << "volume = " << g_volume.load() << "\n";
     };
+    tta::setPortSettingsSaver(savePortSettings);
     if (tta::widescreen())
     {
         windowOptions.aspect = 16.0f / 9.0f;
@@ -283,6 +284,8 @@ int main(int argc, char **argv)
                                    {
                                        tta::setWidescreen(wide);
                                        windowOptions.aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
+                                       // As the pause menu's PC Options page sets it (which overrides the window's own).
+                                       bozo::app::setPictureAspect(windowOptions.aspect);
                                        savePortSettings();
                                    }
                                    ImGui::TextDisabled("The 3D a third wider than the console's view; the HUD, menus and");
