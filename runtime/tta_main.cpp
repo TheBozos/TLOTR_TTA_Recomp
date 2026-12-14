@@ -257,7 +257,11 @@ int main(int argc, char **argv)
     // settings: BozoEngine's video.ini in the user folder, edited in the Video tab of the settings window (F2): the
     // window's size, windowed / full screen / borderless (F11 or Alt+Enter), the render scale, texture upscaling.
     // --fullscreen asks borderless full screen for this run. TTA_NO_VIDEO_SETTINGS=1: the fixed window as before.
-    if (window && options.padScript.empty() && !std::getenv("TTA_DETERMINISTIC") && !std::getenv("TTA_NO_VIDEO_SETTINGS"))
+    // TTA_VIDEO_SETTINGS=1: a scripted run takes them too (PS2X_VIDEO_CONFIG or the PS2X_* overrides: a player's
+    // settings measured with a pad script, its window still hidden).
+    const bool videoSettings = std::getenv("TTA_VIDEO_SETTINGS") ||
+                               (options.padScript.empty() && !std::getenv("TTA_DETERMINISTIC") && !std::getenv("TTA_NO_VIDEO_SETTINGS"));
+    if (window && videoSettings)
     {
         bozo::app::video::loadAtStartup(windowOptions.width, windowOptions.height);
         if (windowOptions.fullscreen)
@@ -556,6 +560,7 @@ int main(int argc, char **argv)
         if (static const bool rate = std::getenv("TTA_AUDIO_RATE") != nullptr; rate)
         {
             static uint64_t firstFrame = frame, samples = 0, calls = 0, biggest = 0;
+            static uint32_t pictures = host.libraries().mpeg.delivered;
             static auto start = std::chrono::steady_clock::now();
             samples += count;
             ++calls;
@@ -567,6 +572,14 @@ int main(int argc, char **argv)
                              (unsigned long long)firstFrame, (unsigned long long)frame, (unsigned long long)samples,
                              (unsigned long long)calls, (unsigned long long)biggest, ms,
                              samples * 60.0 / double(frame - firstFrame), samples * 1000.0 / ms, 10);
+                // A movie's pictures given to the game in the same time (29.97 a second when it keeps pace).
+                const uint32_t now = host.libraries().mpeg.delivered;
+                if (now < pictures) // a new movie: its count starts again
+                    pictures = 0;
+                if (now != pictures)
+                    std::fprintf(stderr, "[audio-rate] movie: %u pictures, %.2f per wall second%c", now - pictures,
+                                 (now - pictures) * 1000.0 / ms, 10);
+                pictures = now;
                 firstFrame = frame;
                 samples = calls = biggest = 0;
                 start = std::chrono::steady_clock::now();
