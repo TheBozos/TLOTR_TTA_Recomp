@@ -4,6 +4,14 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Changed
+- Built on BozoEngine 0.7.63 (was 0.7.0), which brings:
+  - **Smoother play at high render scales** (RecompLauncher report 206126): a frame-sized copy is no longer remade several times a frame. In a 4K window at render scale 2, every game frame now reaches the screen; before, up to one in six was lost, with hitches of a third of a second.
+  - **HDR desktops on Windows**: the picture goes through a DXGI swap chain, so full screen and borderless work with Windows' HDR turned on.
+  - Full screen keeps the monitor's own mode when the window size asked is not one it lists.
+  - Steadier frame pacing at the monitor's refresh rate, an **Unlimited** frame rate choice and a **VSync** setting in the settings window's (F2) Video tab.
+  - Switch controllers recognised, with their buttons named as Nintendo prints them.
+
 ### Fixed
 - After an update, the game could still be the previous version's: TTA Launcher's Play started the game built before the
   update until you pressed Rebuild now, and RecompLauncher did not build it again at all, so the update's fixes
