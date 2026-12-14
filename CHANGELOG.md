@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-14
+
 ### Changed
 - Built on BozoEngine 0.7.63 (was 0.7.0), which brings:
   - **Smoother play at high render scales** (RecompLauncher report 206126): a frame-sized copy is no longer remade several times a frame. In a 4K window at render scale 2, every game frame now reaches the screen; before, up to one in six was lost, with hitches of a third of a second.
