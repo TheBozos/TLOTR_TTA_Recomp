@@ -86,10 +86,21 @@ namespace tta
         // where it is on the disc, (resource type, index, the group's offset in the resource, record). The UI's groups
         // (apxf resources) reuse small ids (0x1c in 582 images), so their textures are found by place; the texture
         // groups' (txf*) ids are unique.
+        // A resource type ("ter ", "txfe": four characters) as a number, for keys compared without memcmp.
+        uint32_t typeKey(std::string_view type)
+        {
+            uint32_t k = 0;
+            std::memcpy(&k, type.data(), std::min<size_t>(type.size(), 4u));
+            return k;
+        }
+
         struct Index
         {
             std::unordered_map<uint64_t, std::string> byId;
-            std::map<std::tuple<std::string, uint32_t, uint32_t, uint32_t>, std::string> byPlace;
+            // By (typeKey, resource index, offset, record): looked up for every record of every texture group the game
+            // sends (thousands a frame), so no string in the key (its compares were a tenth of the game thread's time
+            // in battles, report 210373).
+            std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>, std::string> byPlace;
             // The ids converted to more than one file, by level (its SCP's name, "E02C03"): id -> the file that level's
             // texture sets hold, the one most of them do when they differ. Levels reuse ids for their own images: Rohan's
             // two sky panels have Eregion's sky's ids (issue #28).
@@ -134,7 +145,8 @@ namespace tta
                     if (!open || std::sscanf(open, "(%7[^,],%u)", type, &resourceIndex) != 2)
                         continue;
                     i.byId.emplace(std::strtoull(id, nullptr, 16), file); // the first of its variants
-                    i.byPlace.emplace(std::make_tuple(std::string(type), static_cast<uint32_t>(resourceIndex),
+                    if (std::strlen(type) <= 4) // a resource's type is four characters at most (loadResource)
+                        i.byPlace.emplace(std::make_tuple(typeKey(type), static_cast<uint32_t>(resourceIndex),
                                                       static_cast<uint32_t>(std::strtoul(offset, nullptr, 16)),
                                                       static_cast<uint32_t>(std::atoi(record))),
                                       file);
@@ -358,28 +370,52 @@ namespace tta
             if (pixels < 0x100000u || pixels >= 0x2000000u) // inline rather than a pointer
                 pixels = s + 0x2c;
             // The game re-sends the canvas when it switches the UI slot back to it, mostly unchanged: the same pixels keep
-            // the same texture (a 1 MB rebuild and upload each time showed in the battle's profile).
+            // the same texture (a 1 MB rebuild and upload each time showed in the battle's profile). The rows are
+            // compared where they lie, in blocks the compiler vectorises: copied out and compared with the C library's
+            // memcmp, a few 256 KB canvases a frame were a tenth of the game thread in battles (report 210373).
             static std::vector<uint8_t> lastPixels;
             static std::shared_ptr<const bozo::render::Texture> lastTexture;
             static uint32_t lastWidth = 0, lastHeight = 0;
+            const auto row = [&](uint32_t y) { return rdram + ((pixels + y * pitch) & kMask); };
+            const auto same = [&]
             {
-                std::vector<uint8_t> now(static_cast<size_t>(width) * height);
+                if (!lastTexture || width != lastWidth || height != lastHeight)
+                    return false;
                 for (uint32_t y = 0; y < height; ++y)
-                    std::memcpy(now.data() + static_cast<size_t>(y) * width, rdram + ((pixels + y * pitch) & kMask), width);
-                if (lastTexture && width == lastWidth && height == lastHeight && now == lastPixels)
                 {
-                    uint32_t lw = 0, lh = 0;
-                    while ((1u << lw) < width)
-                        ++lw;
-                    while ((1u << lh) < height)
-                        ++lh;
-                    g_placed[{tbp, 0x13u}] = Placed{0, {}, lw, lh, lastTexture};
-                    return;
+                    const uint8_t *a = row(y), *b = lastPixels.data() + static_cast<size_t>(y) * width;
+                    uint32_t x = 0;
+                    for (; x + 64u <= width; x += 64u)
+                    {
+                        uint64_t wa[8], wb[8], diff = 0;
+                        std::memcpy(wa, a + x, 64);
+                        std::memcpy(wb, b + x, 64);
+                        for (int i = 0; i < 8; ++i)
+                            diff |= wa[i] ^ wb[i];
+                        if (diff)
+                            return false;
+                    }
+                    for (; x < width; ++x)
+                        if (a[x] != b[x])
+                            return false;
                 }
-                lastPixels.swap(now);
-                lastWidth = width;
-                lastHeight = height;
+                return true;
+            };
+            if (same())
+            {
+                uint32_t lw = 0, lh = 0;
+                while ((1u << lw) < width)
+                    ++lw;
+                while ((1u << lh) < height)
+                    ++lh;
+                g_placed[{tbp, 0x13u}] = Placed{0, {}, lw, lh, lastTexture};
+                return;
             }
+            lastPixels.resize(static_cast<size_t>(width) * height);
+            for (uint32_t y = 0; y < height; ++y)
+                std::memcpy(lastPixels.data() + static_cast<size_t>(y) * width, row(y), width);
+            lastWidth = width;
+            lastHeight = height;
             static uint64_t version = 0;
             auto t = std::make_shared<bozo::render::Texture>();
             t->width = width;
@@ -387,9 +423,9 @@ namespace tta
             t->rgba.resize(static_cast<size_t>(width) * height);
             for (uint32_t y = 0; y < height; ++y)
             {
-                const uint8_t *row = rdram + ((pixels + y * pitch) & kMask);
+                const uint8_t *src = row(y);
                 for (uint32_t x = 0; x < width; ++x)
-                    t->rgba[static_cast<size_t>(y) * width + x] = (static_cast<uint32_t>(row[x]) << 24) | 0xbfbfbfu;
+                    t->rgba[static_cast<size_t>(y) * width + x] = (static_cast<uint32_t>(src[x]) << 24) | 0xbfbfbfu;
             }
             t->key = 0x7474615465787443ull; // "ttaTextC"
             t->version = ++version;
@@ -476,7 +512,7 @@ namespace tta
                 const uint32_t r = records + i * 0x50;
                 Placed placed{read64(rdram, r), {}, rdram[(r + 0x3f) & kMask], rdram[(r + 0x40) & kMask], nullptr};
                 if (resource)
-                    if (auto at = idx.byPlace.find({resource->type, resource->index, offset, i}); at != idx.byPlace.end())
+                    if (auto at = idx.byPlace.find({typeKey(resource->type), resource->index, offset, i}); at != idx.byPlace.end())
                         placed.file = at->second;
                 if (placed.file.empty())
                     if (auto at = idx.byId.find(placed.id); at != idx.byId.end())
