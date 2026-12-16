@@ -350,17 +350,20 @@ namespace tta
                 std::vector<std::shared_ptr<Mesh>> meshes;     // the variants with this payload size, in file order
                 std::unordered_map<uint32_t, Pick> byPayload; // several: the one picked for the payload at an address
             };
-            static std::map<std::tuple<std::string, uint32_t, uint32_t>, Candidates> cache;
+            // Keyed by the type's four characters as a number: with its name a string, every key compared called
+            // memcmp, and most draws miss the last answer below (a tenth of the game thread in battles, report 210373).
+            uint32_t fourcc = 0;
+            std::memcpy(&fourcc, type.data(), std::min<size_t>(type.size(), 4u));
+            static std::map<std::tuple<uint32_t, uint32_t, uint32_t>, Candidates> cache;
             // The scene draws a mesh's nodes one after another: the last answer first.
-            static std::string lastType;
-            static uint32_t lastIndex = 0, lastSize = 0;
+            static uint32_t lastType = 0, lastIndex = 0, lastSize = 0;
             static Candidates *last = nullptr;
             Candidates *c = nullptr;
-            if (last && index == lastIndex && size == lastSize && type == lastType)
+            if (last && index == lastIndex && size == lastSize && fourcc == lastType)
                 c = last;
             else
             {
-                const auto key = std::make_tuple(type, index, size);
+                const auto key = std::make_tuple(fourcc, index, size);
                 auto it = cache.find(key);
                 if (it == cache.end())
                 {
@@ -385,7 +388,7 @@ namespace tta
                     it = cache.emplace(key, std::move(found)).first;
                 }
                 c = &it->second;
-                lastType = type, lastIndex = index, lastSize = size, last = c;
+                lastType = fourcc, lastIndex = index, lastSize = size, last = c;
             }
             if (c->meshes.empty())
                 return nullptr;
