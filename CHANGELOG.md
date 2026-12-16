@@ -4,6 +4,12 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-16
+
+### Changed
+- A little less work for the game each frame in battles (RecompLauncher report 210373): the texture lookups for each group of textures the game sends, and the check of the on-screen text when the game sends it again, no longer compare text names or copy the text out first. About 1.5% more frames per second where the game is the limit (the Helm's Deep battle); the picture is unchanged.
+- The settings window's (F2) Profiler tab also shows the port's draw threads ("draw 0" and on), for reports on slow scenes.
+
 ## [0.1.11] - 2026-12-14
 
 ### Changed
