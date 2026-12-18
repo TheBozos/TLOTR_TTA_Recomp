@@ -46,14 +46,18 @@ set(tta_symbols ${CMAKE_SOURCE_DIR}/recomp/tta_symbols.txt)
 set(tta_gen ${CMAKE_BINARY_DIR}/tta_gen)
 file(MAKE_DIRECTORY ${tta_gen})
 file(GLOB tta_port_sources CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/runtime/tta_*.cpp)
+# The decompilation (decomp/README.md): the game's routines as C++, each bound over the recompiled one at its address.
+file(GLOB tta_decomp_sources CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/decomp/core/*.cpp ${CMAKE_SOURCE_DIR}/decomp/src/*.cpp)
 
 # The externals list: library and kernel functions named by the symbol map become stubs the runtime answers; every
 # address the port registers (tools/tta_overrides_list.py scans runtime/) becomes an override.
 set(tta_externals ${tta_gen}/tta_externals.txt)
 add_custom_command(OUTPUT ${tta_externals}
   COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/tta_overrides_list.py ${CMAKE_SOURCE_DIR}/runtime ${tta_gen}/tta_overrides.txt
+          ${CMAKE_SOURCE_DIR}/decomp/src
   COMMAND bozo-externals ${tta_elf} ${tta_externals} --symbols ${tta_symbols} --overrides ${tta_gen}/tta_overrides.txt
   DEPENDS bozo-externals ${tta_elf} ${tta_symbols} ${CMAKE_SOURCE_DIR}/tools/tta_overrides_list.py ${tta_port_sources}
+          ${tta_decomp_sources}
   COMMENT "Listing the externals of SLUS_210.27")
 
 set(tta_chunks 32)
@@ -117,11 +121,11 @@ add_custom_command(OUTPUT ${tta_meshes}/index.txt
   COMMENT "Converting the disc's meshes (once, ~1 min)")
 add_custom_target(tta_meshes_generate DEPENDS ${tta_meshes}/index.txt)
 
-add_executable(tta-headless ${tta_port_sources} ${tta_vu0_programs} $<TARGET_OBJECTS:tta_audio_code>)
+add_executable(tta-headless ${tta_port_sources} ${tta_decomp_sources} ${tta_vu0_programs} $<TARGET_OBJECTS:tta_audio_code>)
 set_source_files_properties(${tta_vu0_programs} PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=off;-frounding-math")
 add_dependencies(tta-headless tta_vu0_generate tta_textures_generate tta_meshes_generate)
 target_link_libraries(tta-headless PRIVATE tta_game bozo_host)
-target_include_directories(tta-headless PRIVATE ${tta_audio_gen})
+target_include_directories(tta-headless PRIVATE ${tta_audio_gen} ${CMAKE_SOURCE_DIR}/decomp/include)
 set_source_files_properties(${CMAKE_SOURCE_DIR}/runtime/tta_audio.cpp PROPERTIES OBJECT_DEPENDS ${tta_audio_gen}/tta_audio_modules.h)
 target_compile_definitions(tta-headless PRIVATE TTA_DEFAULT_ELF="${tta_elf}" TTA_DEFAULT_ISO="${TTA_ISO}"
                                                 TTA_SYMBOL_MAP="${tta_symbols}" TTA_TEXTURE_DIR="${tta_textures}"
@@ -132,7 +136,7 @@ endif()
 
 # The game in a window (SDL3, OpenGL 3.3): the same port, the PC's pads and sound.
 if(TTA_WINDOW)
-  add_executable(tta ${tta_port_sources} ${tta_vu0_programs} $<TARGET_OBJECTS:tta_audio_code>)
+  add_executable(tta ${tta_port_sources} ${tta_decomp_sources} ${tta_vu0_programs} $<TARGET_OBJECTS:tta_audio_code>)
   target_link_libraries(tta PRIVATE tta_game bozo_host bozo_app)
   add_dependencies(tta tta_vu0_generate tta_textures_generate tta_meshes_generate)
   if(WIN32)
@@ -145,7 +149,7 @@ if(TTA_WINDOW)
       set_target_properties(tta PROPERTIES WIN32_EXECUTABLE TRUE)
     endif()
   endif()
-  target_include_directories(tta PRIVATE ${tta_audio_gen})
+  target_include_directories(tta PRIVATE ${tta_audio_gen} ${CMAKE_SOURCE_DIR}/decomp/include)
   target_compile_definitions(tta PRIVATE TTA_WITH_WINDOW TTA_DEFAULT_ELF="${tta_elf}" TTA_DEFAULT_ISO="${TTA_ISO}"
                                          TTA_SYMBOL_MAP="${tta_symbols}" TTA_TEXTURE_DIR="${tta_textures}"
                                                 TTA_MESH_DIR="${tta_meshes}")

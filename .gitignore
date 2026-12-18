@@ -55,3 +55,4 @@ recomp/output/
 
 # Python caches
 __pycache__/
+decomp/src/*_local.cpp

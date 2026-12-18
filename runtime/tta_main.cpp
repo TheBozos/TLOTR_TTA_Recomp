@@ -11,6 +11,7 @@
 #include "tta_functions.h"
 #include "tta_host_profile.h"
 #include "tta_port.h"
+#include "tta/decomp/routine.h"
 
 #include <algorithm>
 #include <atomic>
@@ -401,6 +402,9 @@ int main(int argc, char **argv)
     d.setFunctions(tta_function_table, tta_function_count, tta_resume_table, tta_resume_count);
     bozo::port::Registry registry;
     tta::install(d.runtime(), registry);
+    // The decompiled routines (decomp/README.md), bound after the port's own overrides: TTA_DECOMP=none binds
+    // nothing, off binds each over its original but runs the original, on (the default) runs the C++, check runs both.
+    tta::decomp::install(d.runtime(), registry);
     // Save states: TTA's own part (the engine saves its runtime, libraries and host): the sound driver's host and its
     // waiting commands, the resources the game loaded and where it placed its textures.
     host.stateSections()->add({"tta",
