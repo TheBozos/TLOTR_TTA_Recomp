@@ -335,9 +335,19 @@ namespace tta::decomp
             // The port's own state, through its save-state parts: the sound driver's (unless it cannot be saved now)
             // and the 2D port's (the resources and the texture places its overrides note).
             bozo::state::Archive iop, twoD;
-            const bool iopSaved = tta::audioUnsaveable().empty();
+            const std::string iopWhy = tta::audioUnsaveable();
+            const bool iopSaved = iopWhy.empty();
             if (iopSaved)
                 tta::audioState(iop);
+            else
+            {
+                // Its sound commands then reach the driver twice (both sides): the run may end elsewhere than none,
+                // with no failure counted. Said once.
+                static bool told = false;
+                if (!told)
+                    std::fprintf(stderr, "[tta:decomp] check of %s: the sound driver's state cannot be saved now (%s)\n",
+                                 b.routine->symbol, iopWhy.c_str()), told = true;
+            }
             tta::twoDState(twoD);
 
             // A game frame that ends on the decompiled side (a routine that waits for vblanks) cannot be taken back:

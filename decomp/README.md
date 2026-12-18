@@ -69,6 +69,10 @@ once.
 
 (The states are local, `build/states`, never in the repo.)
 
+A check run's own end hash may differ from `none`: its decompiled side runs a routine's callees too, and where they
+reach the 3D port's native draw hooks (`fn_1b2828` -> `fn_1b2858` -> 0x1b1b18, 0x1b24a8), the hooks' host state is
+not taken back. What counts there is 0 failures; `on` must still equal `none`.
+
 ### Binding must not move time
 
 Every call to a bound routine is an override call. On BozoEngine 0.7.63, `FreeHost::libraryCall` runs the host's
@@ -93,11 +97,14 @@ be replaced as the routines around it are decompiled:
   GS addresses, used as identities.
 - `runtime/tta_3d.cpp` reads GS register values the game writes into its draw-state buffer (FRAME_1's FBP at DS+0x150,
   ZBUF_1, SCISSOR_1, XYOFFSET_1) to tell the frame from its render targets and set the native draw state.
+- `runtime/tta_3d.cpp` `dmaTag` (the override at 0x2163c8, where the game appends to its frame's DMA chain): during
+  the glow pass it reads the GS register writes in the appended blocks (ZBUF_1, ALPHA_1, TEST_1, TEX0_1, as A+D
+  pairs) to set the native glow's state.
 
 ## Next
 
 The probe build counts calls; the hottest small leaves go first, then whole subsystems top-down.
 
-Done: 29 leaves (`src/leaves.cpp`), from the probe counts (1,924 routines reached by `f`, `b1` and `p`; 599 of them
+Done: 176 routines (167 leaves in `src/leaves*.cpp`, 9 that call others in `src/calls.cpp`), from the probe counts (1,924 routines reached by `f`, `b1` and `p`; 599 of them
 leaves). Among them, the game's random-number generator (`fn_1ba9c8`, a lagged Fibonacci over 20 words) and the VU1
 packet head `fn_21d898` (VIF codes in guest memory; nothing reaches a GS register).
