@@ -322,6 +322,7 @@ class GsState:
         self.tex0 = 0
         self.prmode = 0
         self.prmodecont = 1
+        self.carried = []  # A+D writes that ended a packet: they take effect before the next one's draw
 
     def apply(self, writes):
         for r, v in writes:
@@ -339,10 +340,11 @@ def effective_prim(tag_prim, gs):
     return (tag_prim & 7) | (gs.prmode & 0x7f8)
 
 
-def read_tags(b, warn, at=0):
+def read_tags(b, warn, gs, at=0):
     """The next PRIM tag from VU address at (TOPS-relative), after any A+D blocks.
-    Yields one (ad_writes, prim, nloop, data_addr, eop)."""
-    pending = []
+    Yields one (ad_writes, prim, nloop, data_addr, eop). A+D writes after the packet's last draw go to the next
+    packet's first one, as the GS keeps its registers (Rohan's sky switches TEX0 that way: issue #60)."""
+    pending, gs.carried = gs.carried, []
     for _ in range(64):
         if at not in b.mem:
             warn('no GIF tag at VU %d' % at)
@@ -363,6 +365,7 @@ def read_tags(b, warn, at=0):
                     pending.append((0xf2, b.src[at + 1 + i]))
             at += 1 + nloop
             if eop:
+                gs.carried = pending
                 return
             continue
         prim = (y >> 15) & 0x7ff if (y >> 14) & 1 else 0
@@ -393,7 +396,7 @@ def static_batches(b, gs, warn):
     at = 0
     res = []
     for _ in range(32):
-        tags = list(read_tags(b, warn, at))
+        tags = list(read_tags(b, warn, gs, at))
         if not tags:
             break
         ad, prim, n, start, eop = tags[0]
@@ -465,7 +468,7 @@ def static_batches(b, gs, warn):
 def terrain_batches(b, gs, warn):
     """VU1 program 0x4c8 (set 8e45395d): [A+D] PRIM tag, then (x y z)(s t index|ADC) per vertex."""
     res = []
-    for ad, prim, n, start, eop in read_tags(b, warn):
+    for ad, prim, n, start, eop in read_tags(b, warn, gs):
         gs.apply(ad)
         u = b.writer.get(start)
         if u is None or u.vt != 8 or any(b.writer.get(start + i) is not u for i in range(2 * n)):

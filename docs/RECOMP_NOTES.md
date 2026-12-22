@@ -1648,6 +1648,19 @@ performance work of boots 145-153 (uploads, swizzle) speeds up this emulation la
 
 Boots 55-69 on the way there; boot 69 reaches the title screen with every default and no environment.
 
+- **Issues #57 to #60** (2026-12-22, manbarney-code's reports; the causes checked here, the fixes written from the reports).
+  #57: DrawQueue::push reused an entry without clearing stShift, so a static draw kept the last animated one's offset.
+  #60: tools/tta_meshes.py's read_tags dropped the A+D writes after a packet's last draw; the GS keeps them for the next
+  packet's. Carried over (GsState::carried): 3,288 batches of 219 files take another TEX0, no vertex or PRIM changes.
+  #59: 0x21f980 writes a block's second range at +6 / +7 when the ring's live run ends in the block it started in; drawGlow
+  read only +4 / +5. And the tracked ids came from the block's place in the chain, which moves as the ring does: in the
+  Morwain battle (encounter 1139) half the matches between frames jumped over 24 pixels and 30% went to a younger
+  particle; by ring slot and birth data 0.3% jump and none does.
+  #58: the shadow layer's whole-screen quads took widescreen's squeeze (Deferred::fullWidth now). The volumes are cut and
+  sorted by winding for the game's camera: under one in between (frame rate above the game's) corners wrapped in Z and
+  faces turned, in 1 volume of 5 in the first battle. shadowHoldsBetween now keeps such a volume at the newest frame.
+  The full cure is the engine's: two-sided stencil by the drawn winding, with depth clamping.
+
 ## Open
 
 On BozoEngine (reviewed 2026-11-21; the PS2Recomp-era items, the GS rasterizer, the VU1 AOT, the fork branches,

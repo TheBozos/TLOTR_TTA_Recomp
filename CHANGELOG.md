@@ -4,6 +4,13 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed
+- **Wrong textures on parts of many maps** (#60): the straight seam across the sky over Rohan's village, and stretches of ground, walls and rocks drawn with a neighbour's texture (Rohan's village showed rubble where its grass goes on). 219 of the game's 2,225 mesh files were affected. The meshes are converted again when the game is next built.
+- Textures on scenery that stands still no longer jump as you move or turn the camera (#57).
+- Fires and other particle effects (#59): flames, torches and smoke no longer lose some of their particles for a moment, and with a frame rate above the game's, a flame no longer flashes high above its fire for a single picture.
+- Widescreen: characters' shadows no longer end at the old 4:3 edges (#58).
+- With a frame rate above the game's, shadows close to the camera should no longer break into dark strips for single pictures (#58).
+
 ## [0.1.12] - 2026-12-16
 
 ### Changed
