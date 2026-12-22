@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-22
+
 ### Fixed
 - **Wrong textures on parts of many maps** (#60): the straight seam across the sky over Rohan's village, and stretches of ground, walls and rocks drawn with a neighbour's texture (Rohan's village showed rubble where its grass goes on). 219 of the game's 2,225 mesh files were affected. The meshes are converted again when the game is next built.
 - Textures on scenery that stands still no longer jump as you move or turn the camera (#57).
