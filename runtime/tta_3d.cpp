@@ -575,6 +575,7 @@ namespace tta
             bool fogged = false, clip = false;
             // Set 1's texture animation (shader type 5): added to every vertex's s / t.
             float stShift[2] = {0.0f, 0.0f};
+            bool fullWidth = false; // covers the whole picture: widescreen does not squeeze it
             // Shader type 4's colour animation: VU 4..7's w (DS+0x5cc + 0x10 i, the set-up 0x2201a8's doubled
             // instance values) and VU 130.y less 8388608 (DS+0x534: 128).
             float colourWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -769,6 +770,8 @@ namespace tta
                 Deferred &d = m_entries[m_count++];
                 d.batch = nullptr;
                 d.node = nullptr;
+                d.stShift[0] = d.stShift[1] = 0.0f; // else a static draw keeps the last animated one's (issue #57)
+                d.fullWidth = false;
                 d.skin = nullptr;
                 d.silhouette = false;
                 d.copyFrom = -1;
@@ -826,7 +829,7 @@ namespace tta
                     Deferred &d = m_entries[i];
                     const auto &vertices = d.copyFrom >= 0 ? m_entries[static_cast<size_t>(d.copyFrom)].vertices : d.vertices;
                     // Widescreen: x' = 2048 + (x - 2048) 3/4 after the projection, i.e. row 0 = 3/4 row 0 + 512 row 3.
-                    if (widescreen())
+                    if (widescreen() && !d.fullWidth)
                         for (int c = 0; c < 4; ++c)
                             d.matrix[4 * c] = kWideSqueeze * d.matrix[4 * c] + 2048.0f * (1.0f - kWideSqueeze) * d.matrix[4 * c + 3];
                     // TTA_DRAW_SKIP=<texture key, hex>: that texture's draws left out (debugging).
@@ -2901,6 +2904,42 @@ namespace tta
                 flushShadows(rdram);
         }
 
+        // Whether a volume still counts right under the cameras between the last game frame's and this one's (the window's
+        // frame rate above the game's). Its faces are cut to the depth range and sorted by winding for this frame's
+        // camera: under one in between, a cut corner's Z can pass the range (it wraps, near to far) and a face can turn,
+        // and the count no longer closes: dark strips by the boots for single pictures (issue #58).
+        bool shadowHoldsBetween(const QueuedShadow &q, const std::array<float, 16> &last)
+        {
+            // w and z change linearly from one camera to the other and hold under this frame's, so the last frame's tells
+            // for all between; the winding is looked at there and halfway.
+            for (const float t : {0.0f, 0.5f})
+            {
+                float m[16];
+                for (int i = 0; i < 16; ++i)
+                    m[i] = last[i] + (q.matrix[i] - last[i]) * t;
+                for (const auto *list : {&q.up, &q.down})
+                    for (size_t i = 0; i + 2 < list->size(); i += 3)
+                    {
+                        float x[3], y[3];
+                        for (size_t k = 0; k < 3; ++k)
+                        {
+                            const auto &v = (*list)[i + k];
+                            const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
+                            const float z = m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14];
+                            if (!(w > 0.0f && z >= 0.0f && z < 16777216.0f * w))
+                                return false;
+                            x[k] = (m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12]) / w;
+                            y[k] = (m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13]) / w;
+                        }
+                        // Up faces have a positive area. A turned one smaller than 8 pixels does not show.
+                        const float area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
+                        if ((list == &q.up ? area : -area) < -16.0f)
+                            return false;
+                    }
+            }
+            return true;
+        }
+
         // The shadow layer (0x21ae10, the console's darkening): this frame's queued volumes counted into the stencil where
         // the depth test fails (z-fail, as the console's GREATER test against its inverted Z counts the faces behind the
         // scene), then the frame darkened once where a count is left.
@@ -2926,6 +2965,7 @@ namespace tta
                     q[k].rgba = rgba;
                 }
                 queueDraw(material, identity, q, 6u);
+                drawQueue().lastEntry().fullWidth = true; // else the sides' shadows end at the 4:3 edges (issue #58)
             };
             // TTA_SHADOW_SHOW_LATE=1: the queued faces drawn in colour at the shadow layer, depth tested (debugging).
             if (env("TTA_SHADOW_SHOW_LATE"))
@@ -2975,9 +3015,25 @@ namespace tta
             // (z-pass, TTA_SHADOW_ZPASS=1) such a volume darkened a large straight-edged wedge of the ground.
             const bool zFail = !env("TTA_SHADOW_ZPASS");
             volume.stencilDepthFail = zFail;
+            // Moved between the game's frames only where the count holds; else shown as the newest frame has it.
+            static std::unordered_map<uint64_t, std::array<float, 16>> last, now;
+            static uint32_t lastFrame = 0;
+            const bool interpolating = bozo::render::Renderer::instance().interpolating();
+            last.swap(now);
+            now.clear();
+            if (!interpolating || lastFrame + 1u != frame(rdram))
+                last.clear();
+            lastFrame = frame(rdram);
             for (const QueuedShadow &q : queued)
             {
-                drawQueue().setKey(q.key);
+                uint64_t key = q.key;
+                if (interpolating)
+                {
+                    std::memcpy(now[q.key].data(), q.matrix, sizeof(q.matrix));
+                    if (const auto it = last.find(q.key); it != last.end() && !shadowHoldsBetween(q, it->second))
+                        key = 0;
+                }
+                drawQueue().setKey(key);
                 volume.stencilOp = bozo::render::Material::StencilOp::IncrementWrap;
                 if (!q.up.empty())
                     queueDraw(volume, q.matrix, q.up.data(), static_cast<uint32_t>(q.up.size()));
@@ -3301,16 +3357,25 @@ namespace tta
                             static_cast<unsigned long long>(record ? read64(rdram, record) : 0), record ? read16(rdram, record + 0x10) : 0u,
                             static_cast<unsigned long long>(tex0 & 0x3fffu), texture ? "texture" : "none");
             static std::vector<bozo::render::Vertex> triangles;
-            static std::vector<uint64_t> ids; // per triangle: the system, the block's place among its blocks, the slot
+            static std::vector<uint64_t> ids; // per triangle: the system, the ring's slot, the particle's birth data
             triangles.clear();
             ids.clear();
-            uint64_t blockOrdinal = 0;
+            // The particles are a ring over the blocks at S+0x230 (S+0xc0 of them, twice when S+0xa0 bit 0x80 double-buffers
+            // them). The live run ending in the block it started in gives that block a second range at +6 / +7 (0x21f980
+            // at 0x21fc48; 0, 0 without one), drawn after its first.
+            const uint32_t ringBlocks = std::max<uint32_t>(read16(rdram, s + 0xc0), 1u);
             for (const uint32_t block : g_glowBlocks)
             {
-                ++blockOrdinal;
-                const int first = static_cast<int8_t>(rdram[(block + 4) & kMask]), end = static_cast<int8_t>(rdram[(block + 5) & kMask]);
-                for (int i = std::max(first, 0); i < std::min(end, 16); ++i)
+                uint64_t ringBlock = 0;
+                while (ringBlock < 2u * ringBlocks && read32(rdram, s + 0x230u + static_cast<uint32_t>(ringBlock) * 4u) != block)
+                    ++ringBlock;
+                ringBlock %= ringBlocks; // the same in both buffers
+                const auto bound = [&](uint32_t at) { return std::clamp<int>(static_cast<int8_t>(rdram[(block + at) & kMask]), 0, 16); };
+                const int first = bound(4), firstCount = std::max(bound(5) - first, 0);
+                const int second = bound(6), secondCount = std::max(bound(7) - second, 0);
+                for (int n = 0; n < firstCount + secondCount; ++n)
                 {
+                    const int i = n < firstCount ? first + n : second + n - firstCount;
                     const float age = readFloat(rdram, block + 0xc + i * 4), birthSize = readFloat(rdram, block + 0x4c + i * 4);
                     const float alphaRate = readFloat(rdram, block + 0x8c + i * 4);
                     const uint32_t p = block + 0xd0 + i * 32;
@@ -3406,8 +3471,18 @@ namespace tta
                     if (!inside)
                         continue;
                     triangles.insert(triangles.end(), {corner[0], corner[1], corner[2], corner[1], corner[3], corner[2]});
-                    const uint64_t particle = (static_cast<uint64_t>(s) * 0x9e3779b97f4a7c15ull) ^ (blockOrdinal << 12) ^
-                                              (static_cast<uint64_t>(i) << 4);
+                    // The birth data tells a slot's new particle from the one that died in it: matched to it, the frames
+                    // between the game's drew it on its way from the old one's place (issue #59).
+                    uint64_t particle = (static_cast<uint64_t>(s) << 32) ^ (ringBlock << 4) ^ static_cast<uint64_t>(i);
+                    const auto mix = [&](uint32_t word)
+                    {
+                        particle = (particle ^ word) * 0x9e3779b97f4a7c15ull;
+                        particle ^= particle >> 29;
+                    };
+                    mix(read32(rdram, block + 0x4c + static_cast<uint32_t>(i) * 4u));
+                    for (uint32_t o = 0; o < 32u; o += 4u)
+                        mix(read32(rdram, p + o));
+                    particle &= ~3ull;
                     ids.insert(ids.end(), {particle | 1u, particle | 2u});
                     ++g_glowParticles;
                 }
