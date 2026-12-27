@@ -626,25 +626,27 @@ namespace tta
             g_requests.push_back({kind, value, atFrame});
         }
 
-        // A game function called from a hook: arguments in a0..a3, the caller's registers kept when it returns.
+        // A game function called from a hook: arguments in a0..a3, the caller's registers kept. It runs on a context of its
+        // own, which the engine never stops (BozoEngine docs/specs/kernel.md 3b): on the thread's, a vblank falling inside
+        // the call stopped it there with the stop deferred to the hook's end, and the hook's next call was a fault (the
+        // game closed: report 234218, pcBoxClip looking for its box each frame as the player left the pause menu). The
+        // events due wait for the hook's end. A function that waits on another thread can't be called so: see tailCall.
         bool callGame(uint8_t *rdram, R5900Context *ctx, Runtime *rt, void (*fn)(uint8_t *, R5900Context *, Runtime *),
                       std::initializer_list<uint32_t> args, uint32_t stackBelow = 0, uint32_t *result = nullptr)
         {
-            const R5900Context saved = *ctx;
+            R5900Context own = *ctx;
+            own.leaving = 0;
             constexpr uint32_t kReturn = 0x216118u; // the hook's own address: only compared on return
             int r = 4;
             for (uint32_t a : args)
-                ctx->r[r++].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(a)));
+                own.r[r++].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(a)));
             if (stackBelow)
-                ctx->r[29].ud[0] = stackBelow;
-            ctx->r[31].ud[0] = kReturn;
-            fn(rdram, ctx, rt);
-            const bool returned = ctx->pc == kReturn && !ctx->leaving;
+                own.r[29].ud[0] = stackBelow;
+            own.r[31].ud[0] = kReturn;
+            fn(rdram, &own, rt);
             if (result)
-                *result = ctx->r[2].uw[0];
-            if (returned)
-                *ctx = saved;
-            return returned;
+                *result = own.r[2].uw[0];
+            return own.pc == kReturn;
         }
 
         void note(const std::string &text)
