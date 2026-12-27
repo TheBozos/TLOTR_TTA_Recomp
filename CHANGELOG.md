@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-27
+
 ### Fixed
 - The game could close while the pause menu was open or as you left it for the game, for example after the inventory (RecompLauncher report 234218). The port checks its PC Options box on every frame of the menu, and the console's screen refresh falling in the middle of that check stopped the game. In the game since 0.1.10.
 
