@@ -1661,6 +1661,14 @@ Boots 55-69 on the way there; boot 69 reaches the title screen with every defaul
   faces turned, in 1 volume of 5 in the first battle. shadowHoldsBetween now keeps such a volume at the newest frame.
   The full cure is the engine's: two-sided stencil by the drawn winding, with depth clamping.
 
+- **Report 234218** (2026-12-27, 0.1.13): "an out-call at 0x31cfc0 after a stop deferred inside a native out-call" on leaving
+  the pause menu in Moria. tta_debug.cpp's callGame ran game functions on the thread's own context: an event due inside
+  one (a vblank) stops it there, the stop deferred to the override's end, and the Apt helpers then restored the context
+  and made the next call. pcBoxClip makes several each frame while the menu is open. Reproduced from forest_14900 by
+  moving the clock to just before the next event at a chosen call: same fault, or a stray read, write or jump. callGame
+  now uses a context of its own, which the engine never stops. A game function that waits on another thread faults there:
+  give those to the main loop (tailCall).
+
 ## Open
 
 On BozoEngine (reviewed 2026-11-21; the PS2Recomp-era items, the GS rasterizer, the VU1 AOT, the fork branches,
