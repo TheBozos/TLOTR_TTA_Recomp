@@ -1668,6 +1668,22 @@ Boots 55-69 on the way there; boot 69 reaches the title screen with every defaul
   moving the clock to just before the next event at a chosen call: same fault, or a stray read, write or jump. callGame
   now uses a context of its own, which the engine never stops. A game function that waits on another thread faults there:
   give those to the main loop (tailCall).
+- **Issues #63 to #66** (2026-12-28).
+  #63: Helm's Deep's far snow (texture 4cb588d3dd8, PELMTN03, only in E02C05's terrain) lies half a unit in front of the
+  rock, 2000 units away: less than one depth step. It is drawn one step nearer (TTA_NO_SNOW_OFFSET=1: not).
+  #64: a sky panel's texture was filtered across its edge into the other side of the picture. skyTiles moves each triangle
+  of a wide backdrop node to tile 0 and clamps the batch (TTA_NO_SKY_TILES=1: not).
+  #65: above the game's 60 the pictures between two game frames have a camera between theirs, and a triangle cut to this
+  frame's depth range only could leave it: its corner wraps to the far end, the family of #58. clipBetween cuts for both
+  cameras; where the last one's planes would take something visible, the draw is shown as its frame has it
+  (TTA_NO_CLIP_BETWEEN=1: not; TTA_CLIP_TRACE=1 counts both). Checked in encounter 1271 (Osgiliath's flooded chamber) at
+  TTA_FRAME_RATE=165, two runs each from one state: 6 and 5 pictures with 5 to 22% of the picture flashing without it, none
+  above 3.7% with it (that rest, there either way, is the animation). Same speed.
+  #66: windres runs its preprocessor through cmd, so a build folder with &, ^ or % in its path stops at "preprocessing
+  failed"; is_plain sends those through the plain-named junctions. The player's own path is not known.
+- **Mesh fingerprints per 64 bytes** (2026-12-28, was 512; mesh format 4): a lone 384-byte quad was a single block, which
+  the game overwrites in part, so all the variants of one index scored 0 and the first was drawn. 51 terrain pieces could
+  be mixed up; none was seen drawn at the arrival points tried.
 
 ## Open
 

@@ -112,6 +112,8 @@ namespace tta
             mutable float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
             // Texture coordinates wholly within [0, 1] on that axis (found with the bounds): no wrap needed there.
             mutable bool insideU = false, insideV = false;
+            // A sky's batch (skyTiles): each triangle lies within one tile of the texture and is moved to [0, 1] by whole tiles.
+            mutable bool tileU = false, tileV = false;
             mutable bool uvKnown = false; // insideU / V found (skins: skinEdgeClamp)
             // Its texture, looked up once (textureById goes through two maps keyed by strings).
             mutable uint32_t textureKnown = 0; // the textureEpoch() it was looked up at (0: not yet)
@@ -130,7 +132,9 @@ namespace tta
             std::vector<uint32_t> colours;
             std::vector<Batch> batches;
             mutable int maxBone = -1; // a skinned node's highest bone index (found on first draw)
-            // Mesh version 3: the node's geometry in the payload and the CRC-32 of each 512-byte block of it on the disc.
+            mutable int backdrop = -1; // spans 3000 units both ways: a sky, a far landscape (found on first draw; skyTiles)
+            // Mesh version 3 on: the node's geometry in the payload and the CRC-32 of each block (Mesh::blockBytes) of it on
+            // the disc.
             uint32_t geoOffset = 0, geoLength = 0;
             std::vector<uint32_t> geoBlocks;
         };
@@ -140,6 +144,9 @@ namespace tta
             std::string path;
             uint32_t version = 0;
             uint32_t payloadSize = 0;
+            // Bytes a block of its nodes' fingerprints. The game writes the texture registers into static geometry: a lone quad's
+            // (384 bytes) was one block of 512, never intact in RAM, and the first of its variants was drawn for all.
+            uint32_t blockBytes = 64;
             std::unordered_map<uint32_t, Node> byOffset; // record offset -> node
             std::unordered_map<uint32_t, uint32_t> offsetByNumber;
         };
@@ -157,6 +164,8 @@ namespace tta
             uint32_t nodes = 0, index = 0;
             bool ok = std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "TTAM", 4) == 0 && get(f, mesh->version) &&
                       get(f, nodes) && std::fread(type, 1, 4, f) == 4 && get(f, index) && get(f, mesh->payloadSize);
+            if (mesh->version < 4)
+                mesh->blockBytes = 512;
             for (uint32_t n = 0; ok && n < nodes; ++n)
             {
                 uint32_t offset = 0, batchCount = 0, vertexCount = 0;
@@ -167,7 +176,7 @@ namespace tta
                 {
                     uint32_t blocks = 0;
                     ok = get(f, node.geoOffset) && get(f, node.geoLength) && get(f, blocks) &&
-                         blocks == (node.geoLength + 511) / 512;
+                         blocks == (node.geoLength + mesh->blockBytes - 1) / mesh->blockBytes;
                     if (ok)
                     {
                         node.geoBlocks.resize(blocks);
@@ -314,7 +323,7 @@ namespace tta
             return c ^ 0xffffffffu;
         }
 
-        // How many 512-byte blocks of mesh m's geometry the resource whose payload is in RAM at `payload` still has as
+        // How many blocks (Mesh::blockBytes) of mesh m's geometry the resource whose payload is in RAM at `payload` still has as
         // they were on the disc (the game patches a few bytes of the geometry when it creates the object).
         uint32_t geometryScore(const uint8_t *rdram, const Mesh &m, uint32_t payload)
         {
@@ -322,7 +331,7 @@ namespace tta
             for (const auto &[offset, node] : m.byOffset)
                 for (uint32_t b = 0; b < node.geoBlocks.size(); ++b)
                 {
-                    const uint32_t at = b * 512, n = std::min<uint32_t>(512, node.geoLength - at);
+                    const uint32_t at = b * m.blockBytes, n = std::min<uint32_t>(m.blockBytes, node.geoLength - at);
                     if (crc32(rdram, payload + node.geoOffset + at, n) == node.geoBlocks[b])
                         ++score;
                 }
@@ -334,7 +343,7 @@ namespace tta
         // Every level reuses the same indices, and different payloads can share an index and a size: Helm's Deep's
         // villager's upper body and a lower body of the East Emnet Gullies are both (scbm, 70490), 5760 bytes, and
         // the first file found was drawn in both (issue #29; 23 such skins and 228 static meshes on the disc). Those
-        // variants are told apart by their geometry (tools/tta_meshes.py, mesh version 3: the CRC-32 of each 512-byte block of each node's geometry, the variant
+        // variants are told apart by their geometry (tools/tta_meshes.py, mesh version 4: the CRC-32 of each 64-byte block of each node's geometry, the variant
         // with the most blocks as in RAM), once
         // per resource in memory and again when it is loaded again or a save state is (resourceLoad).
         std::shared_ptr<Mesh> meshFor(const uint8_t *rdram, const std::string &type, uint32_t index, uint32_t size,
@@ -534,6 +543,76 @@ namespace tta
             triangles.swap(out);
         }
 
+        // clipToDepthRange for a draw shown under the cameras between the last game frame's (`last`) and this one's (`m`) as
+        // well (the window's frame rate above the game's). Cut for this camera alone, a corner on the near plane passes it
+        // under one in between: its Z wraps to the far end and the triangle goes behind the scene for single pictures
+        // (the water of Osgiliath's flooded chamber, issue #65). z and w change linearly from one camera to the other, so
+        // what is inside both cameras' planes is inside all those between: cut by both. False (the triangles then cut
+        // for this camera only) where the last camera's planes would take away something in this one's picture: the
+        // draw is then to be shown as this frame has it.
+        bool clipBetween(std::vector<bozo::render::Vertex> &triangles, const float m[16], const float last[16], bool &cut)
+        {
+            cut = false; // whether the last camera's planes cut anything
+            clipToDepthRange(triangles, m);
+            const auto inside = [last](const bozo::render::Vertex &v)
+            {
+                const float w = last[3] * v.x + last[7] * v.y + last[11] * v.z + last[15];
+                const float z = last[2] * v.x + last[6] * v.y + last[10] * v.z + last[14];
+                return w > 0.0f && z >= 0.0f && z < 16777215.0f * w;
+            };
+            bool all = true;
+            // A triangle reaching past the last camera's planes: does its part in this picture reach past them too? The
+            // triangle is cut to the picture's sides (linear in clip space, like the planes) and its corners looked at.
+            for (size_t i = 0; i + 2 < triangles.size(); i += 3)
+            {
+                if (inside(triangles[i]) && inside(triangles[i + 1]) && inside(triangles[i + 2]))
+                    continue;
+                all = false;
+                struct P
+                {
+                    float x, y, z;
+                };
+                P poly[12], next[12];
+                int n = 3;
+                for (size_t k = 0; k < 3; ++k)
+                    poly[k] = {triangles[i + k].x, triangles[i + k].y, triangles[i + k].z};
+                const auto row = [m](const P &p, int r) { return m[r] * p.x + m[4 + r] * p.y + m[8 + r] * p.z + m[12 + r]; };
+                for (int side = 0; side < 4 && n >= 3; ++side)
+                {
+                    // The GS window (1792..2304 x 1824..2272); a third wider each side for widescreen.
+                    const auto distance = [&](const P &p)
+                    {
+                        const float w = row(p, 3);
+                        return side == 0   ? row(p, 0) - (1792.0f - 86.0f) * w
+                               : side == 1 ? (2304.0f + 86.0f) * w - row(p, 0)
+                               : side == 2 ? row(p, 1) - 1824.0f * w
+                                           : 2272.0f * w - row(p, 1);
+                    };
+                    int n2 = 0;
+                    for (int k = 0; k < n && n2 < 11; ++k)
+                    {
+                        const P &a = poly[k], &c = poly[(k + 1) % n];
+                        const float da = distance(a), dc = distance(c);
+                        if (da >= 0.0f)
+                            next[n2++] = a;
+                        if ((da >= 0.0f) != (dc >= 0.0f))
+                        {
+                            const float t = da / (da - dc);
+                            next[n2++] = {a.x + t * (c.x - a.x), a.y + t * (c.y - a.y), a.z + t * (c.z - a.z)};
+                        }
+                    }
+                    std::copy(next, next + n2, poly);
+                    n = n2;
+                }
+                for (int k = 0; k < n && n >= 3; ++k)
+                    if (!inside({poly[k].x, poly[k].y, poly[k].z}))
+                        return false;
+            }
+            if (!all)
+                clipToDepthRange(triangles, last), cut = true;
+            return true;
+        }
+
         // Whether the box lo..hi lies wholly inside clipToDepthRange's planes (w > kWMin, 0 <= z <= the 24-bit range
         // x w): the planes are linear in position, so its eight corners decide.
         bool boxInsideDepthRange(const float lo[3], const float hi[3], const float m[16])
@@ -591,6 +670,11 @@ namespace tta
             // The object it belongs to, stable from one game frame to the next (Renderer::setKey: a window frame rate
             // above the game's draws it between its two frames' matrices); 0 none (drawn as the newest frame has it).
             uint64_t key = 0, base = 0; // base: what alike instances share (Renderer::setKey's)
+            // The matrix that object had in the last game frame, when the window shows pictures between the two
+            // (clipBetween); none: the draw is cut for this frame's camera only.
+            bool between = false;
+            float last[16];
+            bool readyClip = false; // a ready draw whose vertices still are to be cut to the depth range (at the flush)
             // Screen-space triangles tracked from one game frame to the next (Renderer::drawTracked): one id per
             // triangle (0: none); empty for an ordinary draw.
             std::vector<uint64_t> ids;
@@ -605,6 +689,28 @@ namespace tta
             uint32_t fade = 0;
             bool fresh = true; // false: the node's own bind pose (the bones are the identity)
         };
+
+        // TTA_CLIP_TRACE=1: per second, the draws cut for the cameras between two game frames (clipBetween) and those shown
+        // as their frame has them instead; the sheets (drawMist's) on their own.
+        std::atomic<uint32_t> g_clipBoth[2], g_clipSnapped[2];
+
+        // A draw's triangles cut to the depth range, for the cameras between two game frames too when there are any.
+        void clipDraw(Deferred &d, std::vector<bozo::render::Vertex> &triangles)
+        {
+            if (!d.between)
+            {
+                clipToDepthRange(triangles, d.matrix);
+                return;
+            }
+            bool cut = false;
+            const bool held = clipBetween(triangles, d.matrix, d.last, cut);
+            if (!held)
+                d.key = 0;
+            if (cut)
+                ++g_clipBoth[d.readyClip ? 1 : 0];
+            if (!held)
+                ++g_clipSnapped[d.readyClip ? 1 : 0];
+        }
 
         // The skinning of drawSkin's batches (the same arithmetic): each vertex blended by its four bones, lit on its
         // world-space normal, then the triangles and the clipping.
@@ -678,10 +784,73 @@ namespace tta
                     triangles.insert(triangles.end(), {skinned[0], skinned[i - 1], skinned[i]});
             }
             if (!triangles.empty())
-                clipToDepthRange(triangles, d.matrix);
+                clipDraw(d, triangles);
             if (d.silhouette)
                 for (auto &v : triangles)
                     v.rgba = (v.rgba & 0xff000000u) | d.silhouetteColour;
+        }
+
+        // Calls f(a, b, c) with the indices of each triangle a static batch draws.
+        template <typename F> void forEachTriangle(const Batch &batch, F &&f)
+        {
+            const uint32_t type = batch.prim & 7u;
+            for (size_t i = 2; i < batch.vertices.size(); ++i)
+                if (!batch.adc[i] && (type != 3 || i % 3 == 2))
+                    f(type == 5 ? size_t{0} : i - 2, i - 1, i);
+        }
+
+        // Whether a triangle's coordinates on an axis fit one tile of the texture; `tile`: which.
+        bool withinTile(float a, float b, float c, float &tile)
+        {
+            constexpr float kSlack = 1.0f / 4096.0f;
+            tile = std::floor(std::min({a, b, c}) + kSlack);
+            return std::max({a, b, c}) <= tile + 1.0f + kSlack;
+        }
+
+        // A sky's batches can mix the panorama's panels, their coordinates in [0, 1], with the dome's cap, whose own lie a
+        // tile below (Helm's Deep: -0.71..-0.69): the batch as a whole is not within [0, 1], so its panels' edges were not
+        // clamped and a thin line showed where they meet (issue #64). When every triangle lies within one tile and no
+        // corner joins two tiles, the texture is the same moved by whole tiles, and the batch is clamped like the others.
+        // Only in a node as wide as a sky: a tiled ground's edges must keep wrapping into the next batch's.
+        // TTA_NO_SKY_TILES=1: left as they are.
+        void skyTiles(const Node &node, const Batch &batch)
+        {
+            static const bool off = env("TTA_NO_SKY_TILES") != nullptr;
+            if (off)
+                return;
+            if (node.backdrop < 0)
+            {
+                float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+                for (const Batch &b : node.batches)
+                    for (const auto &p : b.vertices)
+                    {
+                        lo[0] = std::fmin(lo[0], p.x), hi[0] = std::fmax(hi[0], p.x);
+                        lo[1] = std::fmin(lo[1], p.z), hi[1] = std::fmax(hi[1], p.z);
+                    }
+                node.backdrop = hi[0] - lo[0] >= 3000.0f && hi[1] - lo[1] >= 3000.0f ? 1 : 0;
+            }
+            if (!node.backdrop)
+                return;
+            for (int axis = 0; axis < 2; ++axis)
+            {
+                if (axis == 0 ? batch.insideU : batch.insideV)
+                    continue;
+                bool fits = true, panels = false;
+                std::map<std::array<float, 5>, float> tiles; // corner -> its triangles' tile
+                forEachTriangle(batch, [&](size_t a, size_t b, size_t c)
+                                {
+                    const auto at = [&](size_t i) { return axis == 0 ? batch.vertices[i].u : batch.vertices[i].v; };
+                    float tile = 0.0f;
+                    fits = fits && withinTile(at(a), at(b), at(c), tile);
+                    panels = panels || tile == 0.0f;
+                    for (const size_t i : {a, b, c})
+                    {
+                        const auto &p = batch.vertices[i];
+                        fits = fits && tiles.emplace(std::array<float, 5>{p.x, p.y, p.z, p.u, p.v}, tile).first->second == tile;
+                    } });
+                if (fits && panels)
+                    (axis == 0 ? batch.insideU : batch.insideV) = (axis == 0 ? batch.tileU : batch.tileV) = true;
+            }
         }
 
         void buildStaticBatch(Deferred &d)
@@ -736,8 +905,18 @@ namespace tta
                 else
                     triangles.insert(triangles.end(), {v[0], v[i - 1], v[i]});
             }
+            if (batch.tileU || batch.tileV) // skyTiles
+                for (size_t i = 0; i + 2 < triangles.size(); i += 3)
+                {
+                    auto &a = triangles[i], &b = triangles[i + 1], &c = triangles[i + 2];
+                    float tile = 0.0f;
+                    if (batch.tileU && withinTile(a.u, b.u, c.u, tile))
+                        a.u -= tile, b.u -= tile, c.u -= tile;
+                    if (batch.tileV && withinTile(a.v, b.v, c.v, tile))
+                        a.v -= tile, b.v -= tile, c.v -= tile;
+                }
             if (d.clip && !triangles.empty())
-                clipToDepthRange(triangles, matrix);
+                clipDraw(d, triangles);
         }
 
         class DrawQueue
@@ -777,6 +956,8 @@ namespace tta
                 d.copyFrom = -1;
                 d.key = m_key;
                 d.base = m_base;
+                d.between = false;
+                d.readyClip = false;
                 d.ids.clear();
                 m_jobs += job ? 1 : 0;
                 return d;
@@ -803,6 +984,10 @@ namespace tta
             {
                 if (m_count == 0)
                     return;
+                rememberMatrices();
+                for (size_t i = 0; i < m_count; ++i)
+                    if (m_entries[i].readyClip)
+                        clipDraw(m_entries[i], m_entries[i].vertices);
                 if (m_jobs > 0)
                     runJobs();
                 auto &renderer = bozo::render::Renderer::instance();
@@ -828,6 +1013,8 @@ namespace tta
                 {
                     Deferred &d = m_entries[i];
                     const auto &vertices = d.copyFrom >= 0 ? m_entries[static_cast<size_t>(d.copyFrom)].vertices : d.vertices;
+                    if (d.copyFrom >= 0 && m_entries[static_cast<size_t>(d.copyFrom)].key == 0)
+                        d.key = 0; // its vertices cut for this frame's camera only (clipDraw)
                     // Widescreen: x' = 2048 + (x - 2048) 3/4 after the projection, i.e. row 0 = 3/4 row 0 + 512 row 3.
                     if (widescreen() && !d.fullWidth)
                         for (int c = 0; c < 4; ++c)
@@ -877,6 +1064,50 @@ namespace tta
             }
 
         private:
+            // Each object's matrix kept from one game frame to the next, and given to its draws (Deferred::last). As in the
+            // renderer, the first draw of a key in a frame stands for it.
+            // TTA_NO_CLIP_BETWEEN=1: the draws cut for this frame's camera only.
+            void rememberMatrices()
+            {
+                static const bool off = env("TTA_NO_CLIP_BETWEEN") != nullptr;
+                if (off || !bozo::render::Renderer::instance().interpolating())
+                {
+                    m_matrices.clear();
+                    m_lastMatrices.clear();
+                    return;
+                }
+                if (m_matricesFrame != g_dumpFrame)
+                {
+                    if (m_matricesFrame + 1u == g_dumpFrame)
+                        std::swap(m_lastMatrices, m_matrices);
+                    else
+                        m_lastMatrices.clear();
+                    m_matrices.clear();
+                    m_matricesFrame = g_dumpFrame;
+                    static const bool trace = env("TTA_CLIP_TRACE") != nullptr;
+                    if (trace && g_dumpFrame % 60 == 0)
+                        std::printf("[tta:clip] frame %u: cut for both cameras %u draws, %u sheets; shown as the frame has them %u, %u\n",
+                                    g_dumpFrame, g_clipBoth[0].exchange(0), g_clipBoth[1].exchange(0), g_clipSnapped[0].exchange(0),
+                                    g_clipSnapped[1].exchange(0));
+                }
+                for (size_t i = 0; i < m_count; ++i)
+                {
+                    Deferred &d = m_entries[i];
+                    if (d.key == 0)
+                        continue;
+                    std::array<float, 16> now;
+                    std::copy(d.matrix, d.matrix + 16, now.begin());
+                    m_matrices.emplace(d.key, now);
+                    if (const auto it = m_lastMatrices.find(d.key); it != m_lastMatrices.end())
+                    {
+                        std::copy(it->second.begin(), it->second.end(), d.last);
+                        d.between = true;
+                        // Wholly in this camera's range, a batch may still reach past the last one's.
+                        d.clip = d.clip || (d.batch && !boxInsideDepthRange(d.batch->lo, d.batch->hi, d.last));
+                    }
+                }
+            }
+
             // The entries [0, m_count) shared out: the workers and the game thread take them by index until none is
             // left. m_total is what the takers compare with: 0 outside a run, so a worker late out of the last run
             // never touches entries the game thread is filling.
@@ -947,6 +1178,8 @@ namespace tta
             uint64_t m_generation = 0;
             bool m_stop = false;
             uint64_t m_key = 0, m_base = 0;
+            std::unordered_map<uint64_t, std::array<float, 16>> m_matrices, m_lastMatrices; // rememberMatrices
+            uint32_t m_matricesFrame = 0;
             std::atomic<size_t> m_next{0}, m_done{0}, m_total{0};
         };
 
@@ -1221,11 +1454,20 @@ namespace tta
                         batch.insideU = batch.insideU && p.u >= 0.0f && p.u <= 1.0f;
                         batch.insideV = batch.insideV && p.v >= 0.0f && p.v <= 1.0f;
                     }
+                    if (node.shader != 4 && node.shader != 5 && !(batch.insideU && batch.insideV))
+                        skyTiles(*source, batch);
                     batch.boundsKnown = true;
                 }
                 const bool fogged = (batch.prim & 0x20u) != 0;
                 bozo::render::Material material;
                 material.depthTest = true;
+                // Helm's Deep's far snow (PELMTN03) is a sheet half a unit in front of the rock, some 2000 units away: there
+                // a step of the depth buffer is wider than that, and which of the two won changed from pixel to pixel and
+                // picture to picture (dark stripes, issue #63). One step toward the camera settles it. TTA_NO_SNOW_OFFSET=1: none.
+                constexpr uint64_t kFarSnow = 0x4cb588d3dd8ull;
+                static const bool noSnowOffset = env("TTA_NO_SNOW_OFFSET") != nullptr;
+                if (batch.texture == kFarSnow && !noSnowOffset)
+                    material.depthOffsetUnits = 1.0f;
                 // Z writes follow ZBUF_1's ZMSK (bit 32; DS+0x120, on for the scene, 0x1a8600), not PRIM.ABE: the
                 // whole scene (sky, ground, trees) is drawn with ABE and opaque texels (alpha 0x80), and a cut-out texel
                 // fails the alpha test, which writes nothing on the GS either.
@@ -4132,17 +4374,16 @@ namespace tta
                 for (auto &v : triangles)
                     v.rgba = 0x80ff00ffu;
             }
-            const size_t beforeClip = triangles.size();
-            clipToDepthRange(triangles, matrix);
             if (static const bool extent2 = env("TTA_MIST_EXTENT") != nullptr; extent2 && extentCalls % 120 < 4)
-                std::printf("[tta:mistextent] geometry %x: %zu vertices before the depth clip, %zu after; material blend %d depth %d/%d textured %d\n",
-                            geometry, beforeClip, triangles.size(), static_cast<int>(material.blend), material.depthTest ? 1 : 0,
+                std::printf("[tta:mistextent] geometry %x: %zu vertices before the depth clip; material blend %d depth %d/%d textured %d\n",
+                            geometry, triangles.size(), static_cast<int>(material.blend), material.depthTest ? 1 : 0,
                             material.depthWrite ? 1 : 0, material.textured ? 1 : 0);
             if (!triangles.empty())
             {
                 drawQueue().setKey(instanceKey(rdram, (5ull << 40) | geometry)); // the bank's geometry (frames between)
                 queueDraw(material, matrix, triangles.data(), static_cast<uint32_t>(triangles.size()),
                           material.textured ? texture : nullptr);
+                drawQueue().lastEntry().readyClip = true; // cut at the flush, for the cameras between frames too (issue #65)
                 drawQueue().setKey(0);
             }
             if (traceLevel() >= 2)
