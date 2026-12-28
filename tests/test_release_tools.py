@@ -406,6 +406,15 @@ class ResumeTests(unittest.TestCase):
             (Path(folder)/'meshes/index.txt').unlink()
             self.assertFalse(b.outputs_present('stage'))
 
+
+class PlainPathTests(unittest.TestCase):
+    def test_characters_of_cmd_need_an_alias(self):
+        for path in (r'D:\Rings&Things\kit', r'D:\a^b', r'D:\100%', 'D:\\\u00c9t\u00e9'):
+            self.assertFalse(tta_build.is_plain(path), path)
+        for path in (r'D:\Games\TTA Recomp (1)', r"C:\Users\O'Neil\TTA-0.1.14", r'D:\a,b;c=d'):
+            self.assertTrue(tta_build.is_plain(path), path)
+
+
 class CleanEnvironmentTests(unittest.TestCase):
     def test_windows_system_variables_survive_uppercase_keys(self):
         import os
