@@ -1114,7 +1114,7 @@ def settle_source_times(out, kit, now_ns=None):
              % (changed + future, changed, future))
 
 
-# ---- folders whose path is not ASCII (Windows) ----
+# ---- folders whose path the toolchain cannot take: not ASCII, or a character of cmd's (Windows) ----
 #
 # MSYS2's binutils open files in the ANSI code page: ld cannot open an object or library whose path, read from the
 # response file CMake writes in UTF-8, has a non-ASCII character (C:\Users\Jérôme\..., D:\Jeux\Été\...): "cannot find
@@ -1123,6 +1123,11 @@ def settle_source_times(out, kit, now_ns=None):
 # (%ProgramData%\TLOTR_TTA_Recomp\paths\<hash>-<name>, the same each time so CMake's cache stays valid) and removes the
 # junctions afterwards (only the links: os.rmdir on a junction never touches its target). A junction needs no
 # administrator rights; the disc image is read by Python only and keeps its path.
+# The same for a character cmd gives a meaning to: windres runs its preprocessor through cmd /c and quotes a path with a
+# space only, so in D:\Games\Rings&Things or D:\a^b the game's icon and version ended the build at its last step
+# ("preprocessing failed", issue #66).
+
+SHELL_CHARS = frozenset('&^%!<>|"`')
 
 ALIAS_ENV = 'TTA_BUILD_ALIASED'
 
@@ -1135,18 +1140,22 @@ def is_ascii(path):
         return False
 
 
+def is_plain(path):
+    return is_ascii(path) and not SHELL_CHARS.intersection(path)
+
+
 def needs_ascii_aliases(args):
     if os.name != 'nt' or os.environ.get(ALIAS_ENV):
         return False
     kit = find_kit(args)
     paths = [ROOT, ENGINE, os.path.abspath(args.out), os.path.abspath(args.game) if args.game else '', kit or '',
              os.path.abspath(args.toolchain) if args.toolchain else '']
-    return not all(is_ascii(p) for p in paths)
+    return not all(is_plain(p) for p in paths)
 
 
 def alias_folder():
     base = os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'TLOTR_TTA_Recomp', 'paths')
-    if is_ascii(base):
+    if is_plain(base):
         return base
     return os.path.join(os.path.splitdrive(os.path.abspath(ROOT))[0] + os.sep, 'TLOTR_TTA_Recomp_paths')
 
@@ -1211,7 +1220,7 @@ def run_through_aliases(args):
             i += 1
         if kit and '--kit' not in [n.split('=', 1)[0] for n in new]:
             new += ['--kit', replace['--kit']]
-        emit('INFO', 'paths', 'non-ASCII folders: building through %s' % alias_folder())
+        emit('INFO', 'paths', 'folders with special characters: building through %s' % alias_folder())
         env = dict(os.environ)
         env[ALIAS_ENV] = '1'
         sys.stdout.flush()

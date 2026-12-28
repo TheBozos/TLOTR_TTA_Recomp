@@ -4,6 +4,13 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed
+- Preparing the game no longer stops near the end ("preprocessing failed") when a folder on its path has a `&`, `^` or `%` in its name (seen while looking into #66).
+- Helm's Deep's sky no longer shows thin vertical lines where its panels meet (#64). The skies of the other regions built the same way get the same correction.
+- The snow on Helm's Deep's far mountain no longer flickers with dark stripes (#63).
+- The water of Osgiliath's flooded chamber no longer flashes as the camera moves with the frame rate above the game's 60 (#65). The same correction covers the ground and other surfaces close to the camera.
+- Models of different regions that share a number and a size are told apart by smaller pieces of their contents, so a small one can no longer be taken for another region's. The game's models are converted again once after the update.
+
 ## [0.1.14] - 2026-12-27
 
 ### Fixed

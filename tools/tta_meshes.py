@@ -57,12 +57,12 @@ resources whose packets differ); adding the record's bounding sphere (record +0x
 through runtime node+0) makes every key unique on the disc. index.txt carries the payload size.
 
 Output: one file per resource <type>_<index>[_v<n>].mesh and index.txt. File layout (little endian):
-    header : 'TTAM' u32 version (3), u32 node count, char[4] type, u32 index, u32 payload size
+    header : 'TTAM' u32 version (4), u32 node count, char[4] type, u32 index, u32 payload size
     node   : u32 record offset, i8 shader type, u8 kind (0 own batches, 1 type-21 instance of
              another node's batches, 2 not converted, 3 skinned), u16 node#, u32 batch count (all
-             sections), u32 vertex count, u32 master node# (kind 1, else 0xffffffff), version 3: the
+             sections), u32 vertex count, u32 master node# (kind 1, else 0xffffffff), the
              node's geometry {u32 offset in the payload, u32 length, u32 block count, the CRC-32 (zlib's) of each
-             512-byte block of it, the last one shorter} (0, 0, 0 without one): the runtime tells apart the variants
+             64-byte block of it, the last one shorter; 512 in version 3} (0, 0, 0 without one): the runtime tells apart the variants
              of one (type, index, payload size) by the blocks that match the payload in RAM (issue #29; the records'
              bounding spheres do not, a skin's is a placeholder, and the game patches a few bytes of the geometry
              when it creates the object, so a CRC of the whole would not match),
@@ -99,7 +99,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tta_textures as tex  # noqa: E402  (SCP container parser)
 
 MESH_TYPES = ('ter ', 'Cobj', 'scbm')
-VERSION = 3
+VERSION = 4
+FINGERPRINT = 64  # bytes a block: the game writes a small quad's texture registers, and with 512 it was one block, never intact
 
 # ----------------------------------------------------------------------------------------
 # LLObj node tree (0x2173d8 / 0x217520)
@@ -133,7 +134,7 @@ def walk_nodes(p):
             size = struct.unpack_from('<I', p, cur + 4)[0]
             n['geo'], n['geo_end'] = cur + 0x80, cur + 8 + size
             g = p[n['geo']:n['geo_end']]
-            n['fingerprint'] = (n['geo'], len(g), [zlib.crc32(g[i:i + 512]) for i in range(0, len(g), 512)])
+            n['fingerprint'] = (n['geo'], len(g), [zlib.crc32(g[i:i + FINGERPRINT]) for i in range(0, len(g), FINGERPRINT)])
             cur += 8 + size
         n.setdefault('fingerprint', (0, 0, []))
         nodes.append(n)
