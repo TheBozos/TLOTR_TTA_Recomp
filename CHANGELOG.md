@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-28
+
 ### Fixed
 - Preparing the game no longer stops near the end ("preprocessing failed") when a folder on its path has a `&`, `^` or `%` in its name (seen while looking into #66).
 - Helm's Deep's sky no longer shows thin vertical lines where its panels meet (#64). The skies of the other regions built the same way get the same correction.
