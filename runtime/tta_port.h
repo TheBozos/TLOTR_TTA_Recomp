@@ -116,6 +116,11 @@ namespace tta
                     "the god rays, the lake by the gate of Moria, the widescreen culling and more",
          "Testing, and reports #3 to #10: the encounter palantir, the battle fade-in, the forest ground, the god rays "
          "and more"},
+        {"manbarney-code", "testing, reports #57 to #60 and #63 to #65, and corrections tried in the game: the seams in the "
+                           "skies, the jumping textures, the fires, the shadows in widescreen, Helm's Deep's snow and "
+                           "Osgiliath's water",
+         "Testing, reports #57 to #60 and #63 to #65, and corrections tried in the game: the sky, the snow, the water, "
+         "the fires and more"},
     };
     // Save states: the resources the game loaded and where it placed its textures (tta_2d.cpp).
     void twoDState(bozo::state::Archive &a);

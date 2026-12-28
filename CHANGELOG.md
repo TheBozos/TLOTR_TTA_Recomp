@@ -4,6 +4,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- manbarney-code in the Special Thanks of the settings window (F2) and the pause menu's PC Options.
+
 ## [0.1.15] - 2026-12-28
 
 ### Fixed

@@ -1119,7 +1119,7 @@ the game's behaviour); its code is in the history before `8ade037`.
   (target 0) with ZTE and GEQUAL / GREATER now keeps it, at the sprite's projected Z
   (tta_2d.cpp; TTA_DOF_NO_DEPTH=1 for the old way). Regression: all 38 captures match.
 - **F2's Special thanks tab** (2026-11-24, the user's idea): the players who test and report, one line each in
-  tta_main.cpp (kThanks). Vaweila, for #3 to #10.
+  tta_main.cpp (kThanks). Vaweila, for #3 to #10. manbarney-code, for #57 to #60 and #63 to #65 (2026-12-28).
 - **Anti-aliasing** (2026-11-23, BozoEngine#123). The Video tab's Anti-aliasing (video.ini anti_aliasing,
   PS2X_ANTI_ALIASING, also read by scripted runs): off, 2x, 4x or 8x MSAA. The frame's 3D goes into a multisampled
   colour and depth-stencil, resolved (a blit) into the single-sampled target wherever the frame is read: a material's
