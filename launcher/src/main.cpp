@@ -7,7 +7,7 @@
 //   TTA Launcher.exe (tta-launcher on Linux)
 //   source\   the TLOTR_TTA_Recomp code (tools\tta_build.py, BozoEngine\...)
 //   kit\      the build kit (kit\python\python.exe, the compiler...); on Linux only kit_manifest.json and deps\, the
-//             system's python3 and compiler doing the rest
+//             system's python3 and compiler doing the rest, unless the release came as an AppImage (kit\toolchain\)
 //   build\    tta_build's work folder (made here)
 //   game\     the game folder the build stages (made here): tta.exe (tta on Linux), SLUS_210.27, disc.iso, tta_symbols.txt, textures\, meshes\
 // The player's settings: launcher.ini in the runner's user folder (%APPDATA%\TLOTR_TTA_Recomp,
@@ -453,7 +453,9 @@ struct App
 #ifdef _WIN32
         p.python = plat::str(r / L"kit" / L"python" / L"python.exe");
 #else
-        p.python = plat::findProgram("python3");
+        p.python = plat::str(r / L"kit" / L"toolchain" / L"bin" / L"python3"); // the AppImage's kit has all the build needs
+        if (!exists(p.python))
+            p.python = plat::findProgram("python3");
 #endif
         p.script = plat::str(r / L"source" / L"tools" / L"tta_build.py");
         p.buildOut = plat::str(r / L"build");

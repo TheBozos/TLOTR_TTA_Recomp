@@ -356,6 +356,13 @@ with about 15 GB free, run `TLOTR_TTA_Recomp_Bozo/tta-launcher`, select your dis
 `~/.local/share/TheBozos/The Third Age/cards`, the settings in `~/.local/share/tlotr-tta-recomp`; Update installs the
 next Linux release. RecompLauncher installs the Linux download too.
 
+**Steam Deck, or Linux without installing packages.** Download `TLOTR_TTA_Recomp-<version>-x86_64.AppImage` instead: the
+same Linux version with the compiler and everything else the build needs inside. Put it in a folder with about 15 GB
+free (on a Steam Deck, in Desktop Mode), make it executable (`chmod +x`, or its Properties) and open it: it unpacks
+`TLOTR_TTA_Recomp_Bozo/` beside itself, once, and starts the launcher. For Gaming Mode, add the AppImage to Steam as a
+non-Steam game with `--play` as its launch options. It has not been tried on a real Steam Deck yet. It follows
+SylphiaWindy's AppImage of VP2S_Recomp (MIT), through BozoEngine's `tools/appimage`.
+
 From a checkout: `build/bozo/tta.exe` (after the build below; it needs your disc image, see "Build and run").
 
 | PS2 pad | Keyboard (default) |

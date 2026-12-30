@@ -243,7 +243,18 @@ def runtime_dlls(exe, search_dirs):
 
 # ---- the build ----
 
+def use_linux_kit(env):
+    """The compiler set an AppImage brings (kit/toolchain) finds its own headers and libraries: none of the player's
+    settings may point it at others."""
+    for name in ('CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH',
+                 'LIBRARY_PATH', 'LD_LIBRARY_PATH', 'LD_PRELOAD', 'GCC_EXEC_PREFIX', 'COMPILER_PATH', 'PKG_CONFIG_PATH',
+                 'PKG_CONFIG_LIBDIR', 'PKG_CONFIG_SYSROOT_DIR', 'CMAKE_PREFIX_PATH', 'CMAKE_TOOLCHAIN_FILE', 'CMAKE_GENERATOR'):
+        env.pop(name, None)
+
+
 class Build:
+    linux_kit = None  # the AppImage's compiler set (kit/toolchain)
+
     def __init__(self, args):
         self.args = args
         self.out = os.path.abspath(args.out)
@@ -267,7 +278,11 @@ class Build:
         self.kit = find_kit(args)
         self.ffmpeg_root = None
         if self.kit:
-            # The kit's parts unless the command line names others. A Linux kit has deps/ only.
+            # The kit's parts unless the command line names others. A Linux kit has deps/ only, the AppImage's all.
+            bundled = os.path.join(self.kit, 'toolchain')
+            if os.name != 'nt' and not args.toolchain and os.path.isfile(os.path.join(bundled, LINUX_KIT_CMAKE)):
+                self.linux_kit = args.toolchain = bundled
+                use_linux_kit(self.env)
             if os.path.isdir(os.path.join(self.kit, 'ucrt64')):
                 args.toolchain = args.toolchain or os.path.join(self.kit, 'ucrt64')
             args.fetch_cache = args.fetch_cache or os.path.join(self.kit, 'deps')
@@ -351,8 +366,10 @@ class Build:
 
     def toolchain_key(self):
         self.find_toolchain()
-        return fingerprint(file_stamp(self.tool('gcc')), self.env.get('GCC_EXEC_PREFIX', ''),
-                           self.env.get('LIBRARY_PATH', ''))
+        parts = [file_stamp(self.tool('gcc')), self.env.get('GCC_EXEC_PREFIX', ''), self.env.get('LIBRARY_PATH', '')]
+        if self.linux_kit:
+            parts.append(file_stamp(os.path.join(self.linux_kit, '.id')))  # another AppImage's compiler set
+        return fingerprint(*parts)
 
     def disc_input(self):
         src = os.path.abspath(self.args.disc)
@@ -596,6 +613,12 @@ class Build:
                      % ('from %s' % m.group(1) if moved else 'with another toolchain configuration'))
                 os.remove(cache)
                 shutil.rmtree(os.path.join(self.cmake_build, 'CMakeFiles'), ignore_errors=True)
+                if self.linux_kit and previous_toolchain != toolchain_key:
+                    # The compiler has the same path in every AppImage: Ninja would keep what the older one compiled.
+                    for folder, names, _files in os.walk(self.cmake_build):
+                        if 'CMakeFiles' in names:
+                            names.remove('CMakeFiles')
+                            shutil.rmtree(os.path.join(folder, 'CMakeFiles'), ignore_errors=True)
         fwd = lambda p: p.replace('\\', '/')  # noqa: E731
         cmd = [self.tool('cmake'), '-S', ROOT, '-B', self.cmake_build, '-G', 'Ninja',
                '-DCMAKE_BUILD_TYPE=' + self.args.build_type,
@@ -609,6 +632,8 @@ class Build:
             # The configuration's own flags without -g: the same code (GCC's -g never changes it).
             flags = {'RelWithDebInfo': '-O2 -DNDEBUG', 'Debug': '-O0'}[self.args.build_type]
             cmd += ['-DCMAKE_%s_FLAGS_%s=%s' % (lang, self.args.build_type.upper(), flags) for lang in ('C', 'CXX')]
+        if self.linux_kit:
+            cmd.append('-DCMAKE_TOOLCHAIN_FILE=' + os.path.join(self.linux_kit, LINUX_KIT_CMAKE))
         if self.ffmpeg_root:
             cmd.append('-DTTA_FFMPEG_ROOT=' + fwd(self.ffmpeg_root))
         else:
@@ -752,7 +777,7 @@ class Build:
 
     def main(self):
         if os.name != 'nt':
-            missing = linux_missing(self.args.toolchain)
+            missing = [] if self.linux_kit else linux_missing(self.args.toolchain)
             if missing:
                 emit('ERROR', 'verify', linux_missing_message(missing))
                 return 1
@@ -821,6 +846,7 @@ def find_kit(args):
     return None
 
 
+LINUX_KIT_CMAKE = 'bozo_toolchain.cmake'  # in the AppImage's kit/toolchain (BozoEngine's tools/appimage)
 LINUX_TOOLS = ('gcc', 'g++', 'cmake', 'ninja', 'pkg-config')
 LINUX_MODULES = (('FFmpeg', ('libavcodec', 'libavutil')),
                  ('X11 or Wayland', ('x11|wayland-client',)),
@@ -846,13 +872,23 @@ LINUX_PACKAGES = {
 }
 
 
-def linux_family():
+# SteamOS (the Steam Deck) is Arch underneath, but its packages come without their development files (headers,
+# pkg-config files), its system is read-only and an update puts it back: pacman there cannot give the build what it
+# needs. The release's AppImage brings it all.
+STEAMOS_STEPS = ('On SteamOS (Steam Deck) they cannot be installed: use this release\'s AppImage instead '
+                 '(TLOTR_TTA_Recomp-<version>-x86_64.AppImage, on the page this download came from). '
+                 'It brings everything the build needs; put it beside this folder and it goes on from here.')
+
+
+def linux_family(os_release='/etc/os-release'):
     try:
-        with open('/etc/os-release', encoding='utf-8') as f:
+        with open(os_release, encoding='utf-8') as f:
             fields = dict(l.rstrip('\n').split('=', 1) for l in f if '=' in l)
     except OSError:
         return None
     ids = ' '.join(fields.get(k, '').strip('"') for k in ('ID', 'ID_LIKE')).split()
+    if 'steamos' in ids:  # before Arch, which it names as its like
+        return 'steamos'
     for family, names in (('debian', ('debian', 'ubuntu')), ('fedora', ('fedora', 'rhel', 'centos')),
                           ('arch', ('arch', 'archlinux')), ('suse', ('suse', 'opensuse'))):
         if any(i in names or i.startswith('opensuse') and family == 'suse' for i in ids):
@@ -882,6 +918,8 @@ def linux_missing(toolchain=None):
 
 def linux_missing_message(missing):
     family = linux_family()
+    if family == 'steamos':
+        return 'the build needs %s. %s' % (', '.join(missing), STEAMOS_STEPS)
     install = LINUX_PACKAGES.get(family)
     return ('the build needs %s. %s' % (', '.join(missing),
             'Install them with: %s' % install if install else
