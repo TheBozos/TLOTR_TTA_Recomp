@@ -1690,6 +1690,14 @@ Boots 55-69 on the way there; boot 69 reaches the title screen with every defaul
   above 3.7% with it (that rest, there either way, is the animation). Same speed.
   #66: windres runs its preprocessor through cmd, so a build folder with &, ^ or % in its path stops at "preprocessing
   failed"; is_plain sends those through the plain-named junctions. The player's own path is not known.
+- **Flashes at a change of shot above 60** (2026-12-30, a player's "weird fog" on 0.1.13 at 120). The engine tells a cut
+  object by object, so what both shots see (ground, trees, mist) could still be drawn halfway between two unrelated
+  cameras for a picture. In the opening film at 120, single pictures differing from both neighbours over more than 8% of
+  the picture: 18 (worst 53%) as in 0.1.13 (TTA_NO_CLIP_BETWEEN=1), 6 (15%) with #65's fix, 6 (10.5%, the picture's own
+  motion) now. noteCamera finds the cuts from the camera's matrix (RC+0x1a0) and the draws' keys change with the shot
+  (g_shot), so nothing is matched across one. All the cuts of the first films and the first battle are found, none on
+  the scripted walk (TTA_SHOT_TRACE=1; TTA_NO_SHOTS=1: as before). What still blends the two shots for a few pictures is
+  the game's own previous-picture filter, there at 60 too.
 - **Mesh fingerprints per 64 bytes** (2026-12-28, was 512; mesh format 4): a lone 384-byte quad was a single block, which
   the game overwrites in part, so all the variants of one index scored 0 and the first was drawn. 51 terrain pieces could
   be mixed up; none was seen drawn at the arrival points tried.
