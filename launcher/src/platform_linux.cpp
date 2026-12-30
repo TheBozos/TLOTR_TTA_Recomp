@@ -203,37 +203,56 @@ namespace plat
         }
     }
 
+    namespace
+    {
+        struct DialogResult
+        {
+            std::atomic<bool> done{false};
+            std::string file, error;
+        };
+
+        void dialogDone(void *user, const char *const *files, int)
+        {
+            auto *r = static_cast<DialogResult *>(user);
+            if (!files)
+                r->error = SDL_GetError();
+            else if (files[0])
+                r->file = files[0];
+            r->done = true;
+        }
+
+        std::string waitForDialog(DialogResult &result)
+        {
+            while (!result.done)
+            {
+                SDL_PumpEvents();
+                SDL_Delay(20);
+            }
+            if (result.file.empty() && !result.error.empty())
+                messageBox("TTA Launcher", "No file dialog could open (" + result.error +
+                                               "). Install zenity or your desktop's xdg-desktop-portal, then try again.");
+            return result.file;
+        }
+    }
+
     std::string pickDiscImage(void *ownerWindow, const std::string &title, const std::string &filterName,
                               const std::string &allFilesName)
     {
         (void)title;
-        struct Result
-        {
-            std::atomic<bool> done{false};
-            std::string file, error;
-        } result;
+        DialogResult result;
         const std::string discs = filterName + " (*.iso, *.bin, *.cue)";
         const SDL_DialogFileFilter filters[] = {{discs.c_str(), "iso;bin;cue;ISO;BIN;CUE"}, {allFilesName.c_str(), "*"}};
         SDL_ShowOpenFileDialog(
-            [](void *user, const char *const *files, int)
-            {
-                auto *r = static_cast<Result *>(user);
-                if (!files)
-                    r->error = SDL_GetError();
-                else if (files[0])
-                    r->file = files[0];
-                r->done = true;
-            },
-            &result, static_cast<SDL_Window *>(ownerWindow), filters, 2, nullptr, false);
-        while (!result.done)
-        {
-            SDL_PumpEvents();
-            SDL_Delay(20);
-        }
-        if (result.file.empty() && !result.error.empty())
-            messageBox("TTA Launcher", "No file dialog could open (" + result.error +
-                                           "). Install zenity or your desktop's xdg-desktop-portal, then try again.");
-        return result.file;
+            dialogDone, &result, static_cast<SDL_Window *>(ownerWindow), filters, 2, nullptr, false);
+        return waitForDialog(result);
+    }
+
+    std::string pickFolder(void *ownerWindow, const std::string &title)
+    {
+        (void)title;
+        DialogResult result;
+        SDL_ShowOpenFolderDialog(dialogDone, &result, static_cast<SDL_Window *>(ownerWindow), nullptr, false);
+        return waitForDialog(result);
     }
 
     namespace
