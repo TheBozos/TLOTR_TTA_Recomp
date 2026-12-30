@@ -880,6 +880,42 @@ STEAMOS_STEPS = ('On SteamOS (Steam Deck) they cannot be installed: use this rel
                  'It brings everything the build needs; put it beside this folder and it goes on from here.')
 
 
+# One compiler job per core can run a machine out of memory (seen on other ports: 6 jobs filled a 10 GB container). On
+# Linux the default is no more jobs than the free memory, or a container's limit, allows. As in JC2's build script.
+JOB_GB = 3
+CGROUP_LIMITS = ('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes')
+
+
+def linux_free_bytes(meminfo='/proc/meminfo', cgroups=CGROUP_LIMITS):
+    """MemAvailable, or less when a cgroup (a container) limits the memory; None when neither can be read."""
+    free = None
+    try:
+        with open(meminfo) as f:
+            for line in f:
+                if line.startswith('MemAvailable:'):
+                    free = int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    for path in cgroups:
+        try:
+            with open(path) as f:
+                limit = f.read().strip()
+        except OSError:
+            continue
+        if limit.isdigit() and int(limit) < (1 << 60):
+            free = min(free, int(limit)) if free else int(limit)
+        break
+    return free
+
+
+def default_jobs():
+    cores = os.cpu_count() or 4
+    if os.name == 'nt':
+        return cores
+    free = linux_free_bytes()
+    return max(1, min(cores, free // (JOB_GB << 30))) if free else cores
+
+
 def linux_family(os_release='/etc/os-release'):
     try:
         with open(os_release, encoding='utf-8') as f:
@@ -988,7 +1024,8 @@ def main():
     ap.add_argument('--build-type', default='Release', choices=['Release', 'RelWithDebInfo', 'Debug'])
     ap.add_argument('--debug-info', choices=['yes', 'no'], help='debug information in the game (default: no with '
                     'the build kit, a player build; yes without it)')
-    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
+    ap.add_argument('--jobs', type=int, default=default_jobs(), help='compiler jobs at once (default: one per core, '
+                    'on Linux at most one per %d GB of free memory)' % JOB_GB)
     ap.add_argument('--redo', choices=STEPS, help='run this step and the ones after it again')
     ap.add_argument('--stop-after', choices=STEPS, help='stop once this step is done')
     ap.add_argument('--progress-lines', action='store_true', help='also print "progress <0 to 1> <text>" lines, for '

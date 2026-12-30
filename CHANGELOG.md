@@ -9,6 +9,7 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ### Changed
 - On SteamOS, the Linux download now points to the AppImage when the build's packages are missing.
+- On Linux, the build runs fewer compilers at once when memory is short, so it no longer fills a machine like the Steam Deck.
 
 ## [0.1.18] - 2026-12-30
 

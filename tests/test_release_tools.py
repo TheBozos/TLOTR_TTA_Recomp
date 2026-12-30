@@ -346,6 +346,20 @@ class LinuxBuildTests(unittest.TestCase):
             release.write_text('ID=cachyos\nID_LIKE="arch"\n', encoding='utf-8')
             self.assertEqual(tta_build.linux_family(str(release)), 'arch')
 
+    def test_the_default_jobs_fit_the_free_memory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            meminfo, limit = Path(folder) / 'meminfo', Path(folder) / 'memory.max'
+            meminfo.write_text('MemTotal: 16000000 kB\nMemAvailable: 12582912 kB\n', encoding='utf-8')
+            limit.write_text('max\n', encoding='utf-8')
+            self.assertEqual(tta_build.linux_free_bytes(str(meminfo), (str(limit),)), 12 << 30)
+            limit.write_text('%d\n' % (6 << 30), encoding='utf-8')
+            self.assertEqual(tta_build.linux_free_bytes(str(meminfo), (str(limit),)), 6 << 30)
+            self.assertIsNone(tta_build.linux_free_bytes(folder + '/none', ()))
+        for free, jobs in ((12 << 30, 4), (1 << 30, 1), (64 << 30, 8), (None, 8)):
+            with patch.object(tta_build, 'linux_free_bytes', lambda: free), \
+                    patch.object(tta_build, 'os', SimpleNamespace(name='posix', cpu_count=lambda: 8)):
+                self.assertEqual(tta_build.default_jobs(), jobs)
+
     def test_a_linux_kit_gives_the_libraries_sources_and_keeps_the_system_toolchain(self):
         with tempfile.TemporaryDirectory() as folder:
             kit = Path(folder) / 'kit'
