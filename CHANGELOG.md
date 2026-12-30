@@ -6,6 +6,10 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ### Added
 - manbarney-code in the Special Thanks of the settings window (F2) and the pause menu's PC Options.
+- HD textures (#72): a folder of replacement textures is drawn instead of the game's, switched on and off with "Texture pack" in the settings window (F2, Video). `tools/tta_texture_pack.py` turns a texture pack made for PCSX2 (the USA disc's) into one this game reads. No pack comes with the game. See "HD textures" in the README.
+
+### Fixed
+- "Texture upscaling" in the settings window (F2, Video) had no effect in this game. It works now: if you had turned it on, textures will look different after the update.
 
 ## [0.1.15] - 2026-12-28
 
