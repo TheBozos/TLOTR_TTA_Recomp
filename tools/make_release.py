@@ -864,6 +864,9 @@ class Release:
         linux = self.linux_archive()
         if linux:
             lines += linux_download_lines(os.path.basename(linux), sha256_of_file_record(linux))
+        appimage = self.appimage()
+        if appimage:
+            lines += appimage_download_lines(os.path.basename(appimage), sha256_of_file_record(appimage))
         lines += [
             '## Build information', '',
             '- Code: %s (`%s`), BozoEngine %s' % (REPO, self.commit, self.engine_version),
@@ -880,6 +883,9 @@ class Release:
         if linux:
             lines.append('- `%s`: %.1f MB, SHA-256 `%s`' % (os.path.basename(linux), os.path.getsize(linux) / 1e6,
                                                            sha256_of_file_record(linux)))
+        if appimage:
+            lines.append('- `%s`: %.1f MB, SHA-256 `%s`' % (os.path.basename(appimage), os.path.getsize(appimage) / 1e6,
+                                                           sha256_of_file_record(appimage)))
         lines += [
             '', '## Source code and licences', '',
             'The code is in the zip (`source\\`) and at the commit above: our own code and BozoEngine (the recompiler '
@@ -890,6 +896,10 @@ class Release:
             (' Their corresponding source is attached to this release as `%s-sources.zip`.' % self.name
              if sources else ' **Attach `%s-sources.zip` (make_release.py --with-sources) before publishing.**'
              % self.name) +
+            (' The AppImage redistributes conda-forge\'s GCC, binutils and other tools and libraries the same way: '
+             '`LICENSES/toolchain/PACKAGES.txt` in the folder it makes lists each package, its licence and its source\'s '
+             'address, and `%s-sources.tar` here has the GPL and LGPL ones.' % os.path.basename(appimage)
+             if appimage else '') +
             ' For three years from this release we also provide it on request (GitHub issues).',
             '',
             'The Lord of the Rings: The Third Age © Electronic Arts, developed by EA Redwood Shores. An unofficial '
@@ -900,6 +910,11 @@ class Release:
     def linux_archive(self):
         """The Linux release a run with --linux left in --out (with its .sha256), else None."""
         path = os.path.join(self.out, linux_archive_name(self.version))
+        return path if os.path.isfile(path) and os.path.isfile(path + '.sha256') else None
+
+    def appimage(self):
+        """The AppImage BozoEngine's tools/appimage made of the Linux release, in --out (with its .sha256), else None."""
+        path = os.path.join(self.out, appimage_name(self.version))
         return path if os.path.isfile(path) and os.path.isfile(path + '.sha256') else None
 
     def pkg_version(self, name):
@@ -917,6 +932,11 @@ class Release:
             assets += [linux, linux + '.sha256']
         else:
             log('  WARNING: no %s: the release would have no Linux download' % linux_archive_name(self.version))
+        appimage = self.appimage()
+        if appimage:
+            assets += [p + x for p in (appimage, appimage + '-sources.tar') for x in ('', '.sha256')]
+        else:
+            log('  WARNING: no %s: the release would have none' % appimage_name(self.version))
         cmd = ['gh', 'release', 'create', 'v' + self.version, '--repo', REPO, '--draft', '--target', self.commit,
                '--title', '%s %s' % (NAME, self.version), '--notes-file', os.path.join(self.out, 'RELEASE_NOTES.md')]
         if '-' in self.version:
@@ -959,6 +979,10 @@ class Release:
                 raise ReleaseError('%s:\n  %s' % (linux, '\n  '.join(problems[:40])))
             if not sha256_matches(linux):
                 raise ReleaseError('%s does not match its .sha256' % linux)
+        appimage = self.appimage()
+        for p in (appimage, appimage + '-sources.tar') if appimage else ():  # its licences ask for the sources
+            if not (os.path.isfile(p) and os.path.isfile(p + '.sha256') and sha256_matches(p)):
+                raise ReleaseError('%s is missing or does not match its .sha256' % p)
         self.publish()
 
     def main(self):
@@ -1013,7 +1037,7 @@ class LinuxRelease(Release):
         for name in ('sdl3', 'imgui'):
             if not os.path.isdir(os.path.join(self.kit, 'deps', name + '-src')):
                 raise ReleaseError('the Linux kit has no deps/%s-src' % name)
-        # recomplauncher.json's prepare runs kit/python/python.exe on Windows and this on Linux: the system's python3.
+        # recomplauncher.json's prepare runs kit/python/python.exe on Windows and this on Linux: the system's python3 (or the AppImage's).
         write_text(os.path.join(self.kit, 'python3'), LINUX_PYTHON3)
         os.chmod(os.path.join(self.kit, 'python3'), 0o755)
         self.manifest = {'kit': NAME + ' build kit', 'kit_version': self.kit_version(), 'engine': 'BozoEngine',
@@ -1194,6 +1218,23 @@ def linux_download_lines(archive, digest):
         'Saves and settings are in `~/.local/share/tlotr-tta-recomp`.', '']
 
 
+def appimage_name(version):
+    return '%s-%s-x86_64.AppImage' % (NAME, version)
+
+
+def appimage_download_lines(name, digest):
+    return [
+        '## Steam Deck, and Linux without installing packages', '',
+        '1. `%s` below: the same Linux version with the compiler and everything else the build needs inside. '
+        'Check it: `sha256sum %s` must print' % (name, name), '',
+        '   ```', '   %s' % digest, '   ```', '',
+        '2. Put it in a folder with about 15 GB free (on a Steam Deck, in Desktop Mode), make it executable (its '
+        'Properties, or `chmod +x`) and open it. It unpacks `%s/` beside itself, once, then starts the launcher: select '
+        'your disc image, **Prepare the game**, **Play**.' % TOP,
+        '3. For Gaming Mode, add the AppImage to Steam as a non-Steam game, with `--play` as its launch options.', '',
+        'Not tried on a real Steam Deck yet: please tell us how it goes.', '']
+
+
 LINUX_APT = ('sudo apt install build-essential cmake ninja-build pkg-config python3 libavcodec-dev libavutil-dev '
              'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev '
              'libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libgl-dev libpipewire-0.3-dev libpulse-dev '
@@ -1254,9 +1295,14 @@ def verify_zip(path, top=TOP):
     return problems
 
 
-# kit/python3 (Linux): what recomplauncher.json's prepare runs after kit/python/python.exe, the system's python3.
+# kit/python3 (Linux): what recomplauncher.json's prepare runs after kit/python/python.exe, the system's python3, or the
+# AppImage's.
 LINUX_PYTHON3 = '''#!/bin/sh
-# The system's Python 3, for recomplauncher.json's prepare (Windows: kit/python/python.exe).
+# Python 3 for recomplauncher.json's prepare (Windows: kit/python/python.exe): the AppImage's (kit/toolchain) or the system's.
+own="$(dirname "$0")/toolchain/bin/python3"
+if [ -x "$own" ]; then
+    exec "$own" "$@"
+fi
 exec python3 "$@"
 '''
 
@@ -1473,7 +1519,8 @@ libraries/            the libraries compiled into the game and the launcher (SDL
                       kit/deps
 launcher-font-exo2/   the launcher's font, Exo 2 (SIL Open Font License 1.1)
 
-No GPL program is redistributed: the compiler, Python and FFmpeg are your system's.
+The .tar.gz redistributes no GPL program: the compiler, Python and FFmpeg are your system's. The AppImage brings its own
+(toolchain/PACKAGES.txt lists them, their licences and their sources; ffmpeg/).
 The Lord of the Rings: The Third Age is (c) Electronic Arts. Nothing of the game is in this download.
 """
 
@@ -1499,6 +1546,8 @@ What the build needs
           libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libgl-dev libpipewire-0.3-dev libpulse-dev \\
           libasound2-dev libudev-dev
   On Fedora, Arch or openSUSE, "Prepare the game" names the packages to install when one is missing.
+  On a Steam Deck, or to install nothing, use the release's .AppImage: it brings all of this. In the folder an AppImage
+  made (kit/toolchain is there), nothing of this list is needed.
   The disc picker uses your desktop's file dialog (xdg-desktop-portal) or zenity.
 
 Install

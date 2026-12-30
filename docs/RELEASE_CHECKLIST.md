@@ -14,5 +14,10 @@
 7. Push the scoped branch, open a PR, wait for all checks, review and merge. Tag the merged version on main.
 8. Wait for the version-tag release workflow; check the draft's player ZIP, checksum and toolchain source ZIP/checksum.
    Publish after the player checks pass. Download the published artifacts, verify hashes and install outside the checkout.
+   The AppImage (`-x86_64.AppImage`, from the linux job: BozoEngine's `tools/appimage`, at the
+   commit `tools/appimage.json` names) on a system without a compiler: it unpacks, prepares from the disc and plays; `--play`; a
+   newer one updates the folder and keeps the game. RecompLauncher unpacks it and follows the
+   `recomplauncher.json` at its top (`tools/check_recomplauncher.py`). Its `-sources.tar` goes on the same release (GCC and glibc are GPL
+   and LGPL).
 9. Confirm installed launcher `--version`, `source/release.ini`, game `built_from.ini` and release version agree.
    Record checked routes and remaining acceptance limits; do not claim a full story playthrough from smoke tests.

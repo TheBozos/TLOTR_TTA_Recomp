@@ -1,0 +1,8 @@
+{
+  "name": "TLOTR_TTA_Recomp",
+  "title": "The Lord of the Rings: The Third Age",
+  "launcher": "tta-launcher",
+  "play": "game/play_tta.sh",
+  "icon": "source/launcher/tta.ico",
+  "engine_commit": "a7d1aafbcd18ec60fa70a7e318a2b30c64fb3b57"
+}

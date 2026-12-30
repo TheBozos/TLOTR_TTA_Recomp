@@ -332,6 +332,33 @@ class LinuxBuildTests(unittest.TestCase):
             self.assertIn('sudo dnf install', tta_build.linux_missing_message(missing))
         with patch.object(tta_build, 'linux_family', lambda: None):
             self.assertIn('sudo apt install', tta_build.linux_missing_message(missing))
+        # SteamOS: its pacman cannot give the development files, the AppImage brings them.
+        with patch.object(tta_build, 'linux_family', lambda: 'steamos'):
+            message = tta_build.linux_missing_message(missing)
+        self.assertIn('x86_64.AppImage', message)
+        self.assertNotIn('pacman', message)
+
+    def test_steamos_is_not_taken_for_arch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            release = Path(folder) / 'os-release'
+            release.write_text('ID=steamos\nID_LIKE=arch\n', encoding='utf-8')
+            self.assertEqual(tta_build.linux_family(str(release)), 'steamos')
+            release.write_text('ID=cachyos\nID_LIKE="arch"\n', encoding='utf-8')
+            self.assertEqual(tta_build.linux_family(str(release)), 'arch')
+
+    def test_the_default_jobs_fit_the_free_memory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            meminfo, limit = Path(folder) / 'meminfo', Path(folder) / 'memory.max'
+            meminfo.write_text('MemTotal: 16000000 kB\nMemAvailable: 12582912 kB\n', encoding='utf-8')
+            limit.write_text('max\n', encoding='utf-8')
+            self.assertEqual(tta_build.linux_free_bytes(str(meminfo), (str(limit),)), 12 << 30)
+            limit.write_text('%d\n' % (6 << 30), encoding='utf-8')
+            self.assertEqual(tta_build.linux_free_bytes(str(meminfo), (str(limit),)), 6 << 30)
+            self.assertIsNone(tta_build.linux_free_bytes(folder + '/none', ()))
+        for free, jobs in ((12 << 30, 4), (1 << 30, 1), (64 << 30, 8), (None, 8)):
+            with patch.object(tta_build, 'linux_free_bytes', lambda: free), \
+                    patch.object(tta_build, 'os', SimpleNamespace(name='posix', cpu_count=lambda: 8)):
+                self.assertEqual(tta_build.default_jobs(), jobs)
 
     def test_a_linux_kit_gives_the_libraries_sources_and_keeps_the_system_toolchain(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -345,6 +372,32 @@ class LinuxBuildTests(unittest.TestCase):
             self.assertIsNone(args.toolchain)
             self.assertIsNone(build.ffmpeg_root)
             self.assertEqual(args.fetch_cache, str(kit / 'deps'))
+
+    @unittest.skipIf(sys.platform == 'win32', 'the AppImage is for Linux')
+    def test_a_linux_kit_with_a_compiler_uses_it_and_nothing_of_the_players(self):
+        with tempfile.TemporaryDirectory() as folder:
+            kit = Path(folder) / 'kit'
+            for name in ('deps', 'ffmpeg', 'toolchain/bin'):
+                (kit / name).mkdir(parents=True)
+            (kit / 'toolchain' / tta_build.LINUX_KIT_CMAKE).write_text('')
+            (kit / 'kit_manifest.json').write_text('{"platform": "linux"}')
+            args = SimpleNamespace(out=str(Path(folder) / 'out'), game=None, toolchain=None, fetch_cache=None,
+                                   debug_info=None, kit=str(kit), no_kit=False)
+            with patch.dict(tta_build.os.environ, {'CXXFLAGS': '-O0', 'CPATH': '/x', 'PKG_CONFIG_PATH': '/y'}):
+                build = tta_build.Build(args)
+            self.assertEqual(build.linux_kit, str(kit / 'toolchain'))
+            self.assertEqual(args.toolchain, build.linux_kit)
+            self.assertEqual(build.ffmpeg_root, str(kit / 'ffmpeg'))
+            for name in ('CXXFLAGS', 'CPATH', 'PKG_CONFIG_PATH'):
+                self.assertNotIn(name, build.env)
+
+    def test_the_appimage_settings_name_what_the_release_and_the_build_make(self):
+        root = Path(tta_build.ROOT)
+        port = json.loads((root / 'tools' / 'appimage.json').read_text(encoding='utf-8'))
+        self.assertEqual(port['name'], make_release.NAME)
+        self.assertEqual(port['launcher'], make_release.LINUX_LAUNCHER)
+        self.assertIn("'%s'" % port['play'].split('/')[1], (root / 'tools' / 'tta_build.py').read_text(encoding='utf-8'))
+        self.assertTrue((root / port['icon'].split('/', 1)[1]).is_file())
 
 
 class DiscBuildTests(unittest.TestCase):
