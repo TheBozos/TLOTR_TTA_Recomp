@@ -3,7 +3,7 @@
 # The linux job makes TLOTR_TTA_Recomp-<version>-linux.tar.gz (folder TLOTR_TTA_Recomp_Bozo: the Linux launcher, the code,
 # the libraries' sources; make_release.py --linux) on the oldest supported Ubuntu, so the launcher runs on older glibc;
 # the Windows build job then adds it to the draft. From it the job also makes the AppImage, which brings its compiler
-# (BozoEngine's tools/appimage, of the release tools/appimage.json names).
+# (BozoEngine's tools/appimage, at the commit tools/appimage.json names).
 name: Release
 
 on:
@@ -112,15 +112,13 @@ jobs:
           readelf -d "$app/tta-launcher" | grep NEEDED
 
       # The same release with its own compiler, for systems that cannot install one (the Steam Deck).
-      - name: BozoEngine's AppImage tool, of the release tools/appimage.json names
+      - name: BozoEngine's AppImage tool, at the commit tools/appimage.json names
         run: |
           set -eu
-          read -r version sha256 <<< "$(python -c 'import json; t = json.load(open("tools/appimage.json"))["tool"]; print(t["version"], t["sha256"])')"
-          mkdir -p "$WORK/engine"
-          curl -fsSL --retry 3 -o "$WORK/engine.tar.gz" \
-            "https://github.com/TheBozos/BozoEngine/releases/download/v$version/BozoEngine-$version.tar.gz"
-          echo "$sha256  $WORK/engine.tar.gz" | sha256sum -c -
-          tar xzf "$WORK/engine.tar.gz" -C "$WORK/engine" --strip-components=1
+          commit=$(python -c 'import json; print(json.load(open("tools/appimage.json"))["engine_commit"])')
+          git init -q "$WORK/engine"
+          git -C "$WORK/engine" fetch -q --depth 1 https://github.com/TheBozos/BozoEngine "$commit"
+          git -C "$WORK/engine" checkout -q FETCH_HEAD
           sudo apt-get install -y -q squashfs-tools
           echo "TOOLSET=$(cat "$WORK"/engine/tools/appimage/{packages.lock,toolset.sh,sources.lock} | sha256sum | cut -c1-20)" >> "$GITHUB_ENV"
 
@@ -136,12 +134,6 @@ jobs:
           rel="$WORK/release"
           name="TLOTR_TTA_Recomp-$VERSION-x86_64.AppImage"
           bash "$WORK/engine/tools/appimage/toolset.sh" /var/tmp/bozo-appimage
-          # git.kernel.org gives an empty file for this source (2026-12-30): Debian's copy, the same bytes, goes first in
-          # the tool's cache. The tool checks it against its sources.lock, and downloads it itself when it is not that file.
-          sources=/var/tmp/bozo-appimage/downloads/sources
-          mkdir -p "$sources"
-          [ -s "$sources/keyutils-1.6.3.tar.gz" ] || curl -fsSL --retry 3 -o "$sources/keyutils-1.6.3.tar.gz" \
-            https://deb.debian.org/debian/pool/main/k/keyutils/keyutils_1.6.3.orig.tar.gz || true
           python "$WORK/engine/tools/appimage/appimage.py" --port tools/appimage.json --toolset /var/tmp/bozo-appimage \
             --release "$rel/TLOTR_TTA_Recomp-$VERSION-linux.tar.gz" --out "$rel" --sources
           (cd "$rel" && sha256sum -c "$name.sha256" "$name-sources.tar.sha256")
@@ -153,6 +145,12 @@ jobs:
           "$t/$name" --self-check "$WORK/smoke/Jérôme Games/not_a_disc.iso" --report "$t/self-check.txt" || {
             cat "$t/self-check.txt"; echo "::error::the AppImage's self-check failed"; exit 1; }
           grep -q "^version $VERSION$" "$t/self-check.txt"
+          # As RecompLauncher takes it: unpacked, never run, the recomplauncher.json at its top followed there.
+          r="$WORK/smoke/Recomp Jérôme"
+          rm -rf "$r" && mkdir -p "$r"
+          (cd "$r" && "$t/$name" --appimage-extract > /dev/null && mv squashfs-root tta-recomp)
+          (cd /tmp && env -u APPIMAGE -u APPIMAGE_EXTRACT_AND_RUN "$r/tta-recomp/AppRun" --version)
+          python tools/check_recomplauncher.py "$r/tta-recomp" "$WORK/smoke/Jérôme Games/not_a_disc.iso"
           # Its compiler, from the unpacked folder and with nothing of the system's: C++, the libraries SDL reads, the
           # kit's FFmpeg (made on this runner, a newer glibc than the kit's), a program that runs.
           kit="$t/TLOTR_TTA_Recomp_Bozo/kit"
