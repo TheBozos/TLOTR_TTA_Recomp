@@ -640,6 +640,9 @@ namespace tta
         void transformPoint(const float m[16], const float in[3], float w, float out[3]);
 
         uint32_t g_dumpFrame = 0; // the game frame being built (TTA_DRAW_DUMP)
+        // Counts the changes of shot (noteCamera), put into the draws' keys at the flush: no object of the new shot is taken
+        // for itself in the old one, and the pictures between two game frames show none of them halfway between two cameras.
+        uint64_t g_shot = 0;
 
         struct Deferred
         {
@@ -984,6 +987,15 @@ namespace tta
             {
                 if (m_count == 0)
                     return;
+                if (const uint64_t shot = g_shot * 0x9e3779b97f4a7c15ull; shot != 0)
+                    for (size_t i = 0; i < m_count; ++i)
+                    {
+                        Deferred &d = m_entries[i];
+                        for (uint64_t *id : {&d.key, &d.base})
+                            *id = *id && *id != shot ? *id ^ shot : *id;
+                        for (uint64_t &id : d.ids)
+                            id = id && id != shot ? id ^ shot : id;
+                    }
                 rememberMatrices();
                 for (size_t i = 0; i < m_count; ++i)
                     if (m_entries[i].readyClip)
@@ -1794,6 +1806,65 @@ namespace tta
             ctx->pc = ra;
         }
 
+        // Whether the camera `rc` (its world -> screen matrix at +0x1a0) jumped since the last game frame: a new shot. Over the
+        // first films, the first battle and a walk, a moving camera goes at most 0.3 units and turns 16 degrees a frame; a
+        // cut goes 0.66 units or more, or turns 27 degrees or more. A camera already fast (a sweep) is no cut: it must also
+        // be several times what it did the frame before. TTA_NO_SHOTS=1: not looked at; TTA_SHOT_TRACE=1 prints them.
+        void noteCamera(const uint8_t *rdram, uint32_t rc)
+        {
+            struct Camera
+            {
+                uint32_t frame = 0;
+                float eye[3], ahead[3], move = 0.0f, turn = 0.0f;
+            };
+            static std::unordered_map<uint32_t, Camera> cameras;
+            static const bool off = env("TTA_NO_SHOTS") != nullptr, trace = env("TTA_SHOT_TRACE") != nullptr;
+            if (off)
+                return;
+            float m[16];
+            for (int i = 0; i < 16; ++i)
+                m[i] = readFloat(rdram, rc + 0x1a0 + i * 4);
+            // The eye: where the screen's x, y and w rows are all 0 (Cramer).
+            const double a[3][3] = {{m[0], m[4], m[8]}, {m[1], m[5], m[9]}, {m[3], m[7], m[11]}};
+            const double b[3] = {-m[12], -m[13], -m[15]};
+            const auto det = [](const double (&q)[3][3])
+            {
+                return q[0][0] * (q[1][1] * q[2][2] - q[1][2] * q[2][1]) - q[0][1] * (q[1][0] * q[2][2] - q[1][2] * q[2][0]) +
+                       q[0][2] * (q[1][0] * q[2][1] - q[1][1] * q[2][0]);
+            };
+            const double whole = det(a), length = std::sqrt(a[2][0] * a[2][0] + a[2][1] * a[2][1] + a[2][2] * a[2][2]);
+            if (!(std::fabs(whole) > 1e-9) || !(length > 1e-9))
+                return; // no perspective camera
+            Camera now;
+            now.frame = frame(rdram);
+            for (int c = 0; c < 3; ++c)
+            {
+                double q[3][3];
+                for (int r = 0; r < 3; ++r)
+                    for (int k = 0; k < 3; ++k)
+                        q[r][k] = k == c ? b[r] : a[r][k];
+                now.eye[c] = static_cast<float>(det(q) / whole);
+                now.ahead[c] = static_cast<float>(a[2][c] / length);
+            }
+            if (cameras.size() > 64) // screens come and go
+                cameras.clear();
+            const auto [at, added] = cameras.try_emplace(rc, now);
+            Camera &last = at->second;
+            if (added || last.frame == now.frame)
+                return;
+            const float dx = now.eye[0] - last.eye[0], dy = now.eye[1] - last.eye[1], dz = now.eye[2] - last.eye[2];
+            now.move = std::sqrt(dx * dx + dy * dy + dz * dz);
+            now.turn = std::acos(std::clamp(now.ahead[0] * last.ahead[0] + now.ahead[1] * last.ahead[1] + now.ahead[2] * last.ahead[2], -1.0f, 1.0f)) * 57.29578f;
+            if ((now.move > 0.6f && now.move > 4.0f * last.move) || (now.turn > 25.0f && now.turn > 3.0f * last.turn))
+            {
+                ++g_shot;
+                if (trace)
+                    std::printf("[tta:shot] game frame %u: the camera moved %.2f and turned %.1f degrees%c", now.frame, now.move, now.turn, 10);
+                now.move = now.turn = 0.0f; // the jump is not the new shot's speed
+            }
+            last = now;
+        }
+
         // 0x2111f8: the camera set-up (RC in a0). In widescreen the picture shows a third more on each side than the game's
         // 4:3 view, but the game culls what lies outside its own view (issue #10: Eastern Moria's save point appeared only
         // once inside the 4:3 part). The set-up makes the horizontal slope RC+0x540 = F4 x *(*(RC+0x14)+0x28) x
@@ -1817,7 +1888,10 @@ namespace tta
             }
             func_0x2111f8(rdram, ctx, rt);
             if (rc)
+            {
                 soundSyncCamera(rdram + ((rc + 0x1a0) & kMask));
+                noteCamera(rdram, rc);
+            }
             if (widen)
             {
                 std::memcpy(rdram + ((dims + 0x28) & kMask), &kept, 4);

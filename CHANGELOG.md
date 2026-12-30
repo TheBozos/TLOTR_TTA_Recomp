@@ -4,6 +4,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed
+- With the frame rate above the game's 60, the picture no longer flashes when a cutscene or a battle changes shot: ground, trees and fog were drawn for a moment halfway between the two cameras. Most visible in the misty forest of the first cutscenes.
+
 ## [0.1.17] - 2026-12-30
 
 ### Fixed
