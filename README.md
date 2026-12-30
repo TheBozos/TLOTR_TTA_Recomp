@@ -492,6 +492,17 @@ their two frames' places, the HUD and effects show the newest frame. `TTA_FRAME_
 "Pause in the background" (off by default; `pause_in_background` in `video.ini`, `PS2X_PAUSE_IN_BACKGROUND=on`) holds
 the game while another window has the focus or this one is minimised.
 
+**HD textures:** in the launcher's HD textures tab, "Add a pack" takes a texture pack made for PCSX2 (the USA disc's,
+SLUS-21027): unpack the download, then choose its folder. The launcher turns it into one the game reads (under a minute,
+about 2 GB), and "Remove the pack" deletes it again. "Texture pack" in the Video tab (F2) switches it on and off in the
+game. No pack comes with the game, and packs belong to their authors: ask before sharing a converted one.
+
+By hand: the game draws the files of `%APPDATA%\TLOTR_TTA_Recomp\texture_pack` (`~/.local/share/tlotr-tta-recomp/texture_pack`
+on Linux, or the folder `texture_pack` names in `video.ini`) instead of its own textures. Each is a PNG, or a BC7 DDS, named
+by the texture it replaces, at 1, 2, 4 or 8 times its size
+([BozoEngine's guide](https://github.com/TheBozos/BozoEngine/blob/master/docs/texture-replace.md)). To make your own,
+`PS2X_TEXTURE_DUMP=1` writes the textures the game loads to `texture_dump` beside it, under the names a pack needs.
+
 `scripts/regress.sh` is the visual regression check: fourteen scenes (the boot films and title, the logos skipped with START, the first battle and
 the same in widescreen, the outpost, the forest, the pause menu, Idrial's film, the Balrog's film, and battles in
 Western Moria, Rohan, Helm's Deep, Osgiliath and Minas Tirith) captured from local save states and compared with a local baseline (`--update` makes it), ~5 minutes. Its runs are reproducible to the pixel.

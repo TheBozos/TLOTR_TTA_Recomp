@@ -112,7 +112,7 @@ list(JOIN LAUNCHER_VERSION_NUMBERS "," LAUNCHER_FILEVERSION)
 
 set(LAUNCHER_EXO2 "${_font_dir}/exo2.ttf")
 set(LAUNCHER_OFL "${_font_dir}/OFL.txt")
-set(LAUNCHER_SOURCES src/main.cpp src/ui.cpp src/window.cpp src/build_model.cpp src/config.cpp
+set(LAUNCHER_SOURCES src/main.cpp src/ui.cpp src/window.cpp src/build_model.cpp src/config.cpp src/texture_pack.cpp
     "${LAUNCHER_BOZO_DIR}/runtime/render/png_write.cpp")
 
 if(WIN32)
@@ -124,7 +124,7 @@ if(WIN32)
 
     add_executable(tta_launcher WIN32 ${LAUNCHER_SOURCES} src/platform_win.cpp "${CMAKE_BINARY_DIR}/launcher.rc")
     set_target_properties(tta_launcher PROPERTIES OUTPUT_NAME "TTA Launcher")
-    target_link_libraries(tta_launcher PRIVATE launcher_imgui comdlg32 shell32 ole32 winhttp)
+    target_link_libraries(tta_launcher PRIVATE launcher_imgui comdlg32 shell32 ole32 uuid winhttp)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         # No DLL besides Windows' own: libstdc++, libgcc and winpthread linked in; no debug information.
         target_link_options(tta_launcher PRIVATE -static -s)

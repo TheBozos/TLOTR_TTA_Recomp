@@ -6,6 +6,11 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ### Added
 - manbarney-code in the Special Thanks of the settings window (F2) and the pause menu's PC Options.
+- HD textures (#72): the launcher has a new HD textures tab. Unpack a texture pack made for PCSX2 (USA version), press "Add a pack" and choose its folder: the launcher prepares it and the game uses it. "Texture pack" in the settings window (F2, Video) switches it on and off, and "Remove the pack" in the launcher deletes it. No pack comes with the game.
+
+### Fixed
+- "Texture upscaling" in the settings window (F2, Video) had no effect in this game. It works now: if you had turned it on, textures will look different after the update.
+- The launcher's Settings tab no longer puts back older video settings over the ones changed in the game (F2) since the launcher started.
 
 ## [0.1.15] - 2026-12-28
 

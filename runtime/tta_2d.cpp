@@ -13,6 +13,7 @@
 #include "tta_functions.h"
 
 #include "bozo/render/renderer.h"
+#include "bozo/render/texture_dump.h"
 
 #include <algorithm>
 #include <set>
@@ -207,6 +208,10 @@ namespace tta
                     {
                         t->key = std::hash<std::string>{}(file) | 1u;
                         t->version = 1;
+                        // The game's own image: the texture upscaling and a player's texture pack apply to it, and
+                        // PS2X_TEXTURE_DUMP writes it under the name its replacement takes (issue #72).
+                        t->asset = true;
+                        bozo::render::TextureDump::instance().note(*t, file);
                     }
                 }
                 std::fclose(f);

@@ -10,6 +10,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <winhttp.h>
 
 #include <atomic>
@@ -152,6 +153,36 @@ namespace plat
             return {};
         file.resize(wcslen(file.c_str()));
         return narrow(file);
+    }
+
+    std::string pickFolder(void *ownerWindow, const std::string &title)
+    {
+        std::string picked;
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        IFileOpenDialog *dialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog,
+                                       reinterpret_cast<void **>(&dialog))))
+        {
+            DWORD options = 0;
+            dialog->GetOptions(&options);
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+            dialog->SetTitle(widen(title).c_str());
+            IShellItem *item = nullptr;
+            if (SUCCEEDED(dialog->Show(static_cast<HWND>(ownerWindow))) && SUCCEEDED(dialog->GetResult(&item)))
+            {
+                PWSTR name = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &name)))
+                {
+                    picked = narrow(name);
+                    CoTaskMemFree(name);
+                }
+                item->Release();
+            }
+            dialog->Release();
+        }
+        if (SUCCEEDED(com))
+            CoUninitialize();
+        return picked;
     }
 
     void open(const std::string &target)

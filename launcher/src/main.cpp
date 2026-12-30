@@ -19,6 +19,7 @@
 #include "build_model.h"
 #include "config.h"
 #include "platform.h"
+#include "texture_pack.h"
 #include "ui.h"
 
 #include "window.h"
@@ -334,6 +335,7 @@ enum class Tab
 {
     Play,
     Settings,
+    Textures,
     Maintenance
 };
 
@@ -417,7 +419,19 @@ struct App
         updateCancel = true; // a download stops at its next block
         if (downloader.joinable())
             downloader.join();
+        packProgress.cancel = true;
+        if (packWorker.joinable())
+            packWorker.join();
     }
+
+    // HD textures (texture_pack.h): a pack converted into the user folder by a thread.
+    pack::Progress packProgress;
+    pack::Installed packInstalled;
+    pack::Result packResult;
+    std::thread packWorker;
+    std::atomic<bool> packFinished{false};
+    bool packWorking = false, packDone = false; // packDone: packResult is the last run's, to be shown
+    bool packRemoveFailed = false;
     std::string sourceCommit, sourceVersion, builtCommit;
     bool runCounted = false; // this build run's time is already in cfg.pendingSeconds
     // "What's new": CHANGELOG.md's section for the installed version (the release's top folder, else source\).
@@ -477,6 +491,47 @@ struct App
         phase = !missingPart.empty() ? Phase::Incomplete : cfg.disc.empty() ? Phase::Welcome : Phase::Ready;
         readStamps();
         cleanUpdateLeftovers();
+    }
+
+    // -- HD textures
+
+    void addPack(const std::string &folder)
+    {
+        if (folder.empty() || packWorking || gameRunning)
+            return;
+        packWorking = true;
+        packDone = packRemoveFailed = false;
+        packFinished = false;
+        packProgress.done = packProgress.total = 0;
+        packProgress.cancel = false;
+        packWorker = std::thread(
+            [this, folder]
+            {
+                packResult = pack::add(folder, p.user, packProgress);
+                packFinished = true;
+            });
+    }
+
+    void pollPack()
+    {
+        if (!packWorking || !packFinished)
+            return;
+        packWorker.join();
+        packWorking = false;
+        packDone = packResult.problem != pack::Problem::Cancelled;
+        packInstalled = pack::installed(p.user);
+        // The game's own switch (F2, Video) may have been turned off, or point at another folder.
+        if (packResult.problem == pack::Problem::None && video.others.erase("texture_pack"))
+            video.save(p.videoIni);
+    }
+
+    void removePack()
+    {
+        if (packWorking || gameRunning)
+            return;
+        packDone = false;
+        packRemoveFailed = !pack::remove(p.user);
+        packInstalled = pack::installed(p.user);
     }
 
     // -- updates
@@ -918,6 +973,9 @@ struct App
                 crashReport = f.first;
             }
         gameProblem = crashReport.empty() && gameExit != 0;
+        // What the player changed in the game (F2), not to be written over with what was there before.
+        video = VideoConfig{};
+        video.load(p.videoIni);
         win::show();
         hidden = false;
     }
@@ -954,12 +1012,12 @@ static void drawHeader(App &app, float W)
         }
         return;
     }
-    const char *names[3] = {L("Play", "Jouer"), L("Settings", "Réglages"), L("Maintenance", "Maintenance")};
+    const char *names[4] = {L("Play", "Jouer"), L("Settings", "Réglages"), L("HD textures", "Textures HD"), L("Maintenance", "Maintenance")};
     float total = 0;
     for (const char *n : names)
         total += ui::measure(n, 17).x + S(30) + S(8);
     ImGui::SetCursorScreenPos(ImVec2(W - gutter - total, S(30)));
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         if (i)
             ImGui::SameLine(0, S(8));
@@ -1432,6 +1490,106 @@ static void drawSettings(App &app, float inner)
     (void)inner;
 }
 
+static std::string packProblem(const pack::Result &r)
+{
+    switch (r.problem)
+    {
+    case pack::Problem::NotAPack:
+        return L("There is no texture pack in that folder. Unpack the download first, then choose the folder it made.",
+                 "Il n'y a pas de pack de textures dans ce dossier. Décompressez d'abord le téléchargement, puis choisissez le "
+                 "dossier obtenu.");
+    case pack::Problem::NoMatch:
+        return L("None of these textures can be used here. The pack must be made for the USA version of The Third Age.",
+                 "Aucune de ces textures n'est utilisable ici. Le pack doit être fait pour la version américaine du Tiers Âge.");
+    case pack::Problem::NoSpace:
+        return std::string(L("Not enough free space. The pack needs about ", "Pas assez d'espace libre. Le pack demande environ ")) +
+               r.detail + L(" GB.", " Go.");
+    case pack::Problem::NotOurs:
+        return L("There is already a pack that was put there by hand. Move or delete it, then try again.",
+                 "Un pack placé à la main s'y trouve déjà. Déplacez-le ou supprimez-le, puis réessayez.");
+    case pack::Problem::Disk:
+        return L("The files could not be written.", "Les fichiers n'ont pas pu être écrits.");
+    default:
+        return {};
+    }
+}
+
+static void drawTextures(App &app, float inner)
+{
+    heading(L("HD textures", "Textures HD"));
+    gap(2);
+    ui::textWrapped(L("Play with sharper textures, from a pack made by fans for the PCSX2 emulator (USA version). Unpack the "
+                      "download, then choose its folder here.",
+                      "Jouez avec des textures plus fines, grâce à un pack fait par des fans pour l'émulateur PCSX2 (version "
+                      "américaine). Décompressez le téléchargement, puis choisissez son dossier ici."),
+                    18, ui::color::inkDim);
+    gap(12);
+    char buf[200];
+    if (app.packWorking)
+    {
+        const int done = app.packProgress.done, total = app.packProgress.total;
+        if (total)
+            std::snprintf(buf, sizeof(buf), L("Adding the textures: %d of %d", "Ajout des textures : %d sur %d"), done, total);
+        else
+            std::snprintf(buf, sizeof(buf), "%s", L("Looking for textures...", "Recherche des textures..."));
+        ui::text(buf, 20, ui::color::ink);
+        gap(6);
+        ui::progressBar(total ? static_cast<float>(done) / static_cast<float>(total) : 0.0f, ImVec2(inner, S(18)), app.time);
+        gap(8);
+        if (ui::button(L("Stop", "Arrêter"), ImVec2(0, S(48)), ui::Kind::Normal, !app.packProgress.cancel))
+            app.packProgress.cancel = true;
+        return;
+    }
+    const pack::Installed &now = app.packInstalled;
+    if (now.any)
+    {
+        std::snprintf(buf, sizeof(buf), L("%d HD textures installed (%.1f GB)", "%d textures HD installées (%.1f Go)"), now.textures,
+                      static_cast<double>(now.bytes) / 1073741824.0);
+        const auto off = app.video.others.find("texture_pack");
+        const bool isOff = off != app.video.others.end() && off->second == "off";
+        noteBox(buf,
+                isOff ? L("Switched off in the game: F2, Video, Texture pack.", "Désactivées dans le jeu : F2, Vidéo, Texture pack.")
+                      : L("The game uses them the next time it starts. To compare: F2, Video, Texture pack.",
+                          "Le jeu les utilisera au prochain démarrage. Pour comparer : F2, Vidéo, Texture pack."),
+                isOff ? ui::color::wip : ui::color::good, inner);
+        gap(8);
+    }
+    if (app.packDone && app.packResult.problem != pack::Problem::None)
+    {
+        noteBox(packProblem(app.packResult).c_str(), app.packResult.problem == pack::Problem::NoSpace ? std::string() : app.packResult.detail,
+                ui::color::early, inner);
+        gap(8);
+    }
+    else if (app.packDone && app.packResult.used < app.packResult.found)
+    {
+        std::snprintf(buf, sizeof(buf), L("%d of the pack's %d textures are for this game's disc.", "%d des %d textures du pack sont pour le disque de ce jeu."),
+                      app.packResult.used, app.packResult.found);
+        ui::text(buf, 17, ui::color::inkDim);
+        gap(6);
+    }
+    if (app.packRemoveFailed)
+    {
+        noteBox(L("Some files could not be deleted. Close the game and try again.", "Certains fichiers n'ont pas pu être supprimés. Fermez le jeu et réessayez."),
+                "", ui::color::early, inner);
+        gap(8);
+    }
+    const bool byHand = now.any && !now.ours;
+    if (!byHand)
+    {
+        if (ui::button(now.any ? L("Change the pack\xE2\x80\xA6", "Changer de pack\xE2\x80\xA6") : L("Add a pack\xE2\x80\xA6", "Ajouter un pack\xE2\x80\xA6"),
+                       ImVec2(0, S(52)), now.any ? ui::Kind::Normal : ui::Kind::Primary, !app.gameRunning))
+            app.addPack(plat::pickFolder(win::nativeHandle(), L("Choose the texture pack's folder", "Choisissez le dossier du pack de textures")));
+        if (now.any)
+        {
+            ImGui::SameLine(0, S(12));
+            if (ui::button(L("Remove the pack", "Supprimer le pack"), ImVec2(0, S(52)), ui::Kind::Danger, !app.gameRunning))
+                app.removePack();
+        }
+    }
+    else if (ui::button(L("Open its folder", "Ouvrir son dossier"), ImVec2(0, S(52))))
+        plat::open(plat::str(plat::path(app.p.user) / plat::path("texture_pack")));
+}
+
 static void drawMaintenance(App &app, float inner)
 {
     heading(L("Maintenance", "Maintenance"));
@@ -1530,6 +1688,8 @@ static void drawFrame(App &app)
     default:
         if (app.tab == Tab::Settings)
             drawSettings(app, inner);
+        else if (app.tab == Tab::Textures)
+            drawTextures(app, inner);
         else if (app.tab == Tab::Maintenance)
             drawMaintenance(app, inner);
         else if (app.phase == Phase::Building)
@@ -1662,7 +1822,8 @@ static void drawFrame(App &app)
 
 struct Selftest
 {
-    std::string iso, shots, wrong;
+    std::string iso, shots, wrong, pack; // pack: --screens adds this folder's texture pack too
+    bool packRemove = false;             // then removes it
     bool errorDemo = false, cancel = false, screensOnly = false, rebuildTest = false;
     bool failed = false;
     double playSeconds = 40, crashSeconds = 0;
@@ -1712,11 +1873,51 @@ struct Selftest
     // --screens: the three tabs as they are now (a layout check at a --ui-scale, the update notice), then quit.
     void buildScreens()
     {
+        if (!pack.empty())
+        {
+            steps.push_back({"HD textures", [](App &app, double) { app.tab = Tab::Textures; return true; }});
+            steps.push_back(shot("p1-textures"));
+            steps.push_back({"add the pack", [this, half = false](App &app, double t) mutable
+                             {
+                                 if (t == 0.0)
+                                     app.addPack(pack);
+                                 if (!half && app.packProgress.total && app.packProgress.done * 2 > app.packProgress.total)
+                                 {
+                                     half = true;
+                                     app.pendingShot = plat::str(plat::path(shots) / L"p2-adding.png");
+                                 }
+                                 if (app.packWorking)
+                                     return false;
+                                 const pack::Result &r = app.packResult;
+                                 say("pack: problem %s, %s", std::to_string(static_cast<int>(r.problem)),
+                                     std::to_string(r.used) + " used of " + std::to_string(r.found) + ", " + std::to_string(r.unknown) +
+                                         " unknown, " + std::to_string(r.unread) + " unread, " + std::to_string(t) + " s");
+                                 failed = failed || r.problem != pack::Problem::None;
+                                 return true;
+                             }});
+            steps.push_back(shot("p3-added"));
+            steps.push_back({"french", [](App &, double) { g_fr = true; return true; }});
+            steps.push_back(shot("p4-added-fr"));
+            steps.push_back({"english", [this](App &app, double)
+                             {
+                                 g_fr = false;
+                                 if (packRemove)
+                                 {
+                                     app.removePack();
+                                     say("pack removed: %s", app.packInstalled.any ? "no" : "yes");
+                                     failed = failed || app.packInstalled.any;
+                                 }
+                                 app.tab = Tab::Play;
+                                 return true;
+                             }});
+        }
         steps.push_back({"wait for the update check", [](App &app, double t)
                          { return t > 6.0 || (app.updates.get() != UpdateCheck::State::Running && t > 0.5); }});
         steps.push_back(shot("s1-play", 0.5));
         steps.push_back({"settings", [](App &app, double) { app.tab = Tab::Settings; return true; }});
         steps.push_back(shot("s2-settings"));
+        steps.push_back({"HD textures", [](App &app, double) { app.tab = Tab::Textures; return true; }});
+        steps.push_back(shot("s3-textures"));
         steps.push_back({"maintenance", [](App &app, double) { app.tab = Tab::Maintenance; return true; }});
         steps.push_back(shot("s3-maintenance"));
         steps.push_back({"french", [](App &app, double) { g_fr = true; app.tab = Tab::Play; return true; }});
@@ -2137,7 +2338,8 @@ static int selfCheck(const std::string &release, const std::string &file, const 
 
 int main(int argc, char **argv)
 {
-    std::string release, selftestIso, shots, wrong;
+    std::string release, selftestIso, shots, wrong, packFolder;
+    bool packRemove = false;
     bool errorDemo = false, cancel = false, screensOnly = false, rebuildTest = false;
     double playSeconds = 40, crashSeconds = 0;
     float uiScale = 0;
@@ -2168,6 +2370,10 @@ int main(int argc, char **argv)
             crashSeconds = std::atof(next().c_str());
         else if (a == "--screens")
             screensOnly = true;
+        else if (a == "--pack") // with --screens: adds the texture pack of this folder, as Add a pack does
+            packFolder = next();
+        else if (a == "--pack-remove") // then removes it
+            packRemove = true;
         else if (a == "--rebuild-test") // a built game whose built_from.ini is an older release's: Play rebuilds, then plays
             rebuildTest = true;
         else if (a == "--ui-scale") // a test: the layout at another DPI scale (1.5 = Windows' 150 %)
@@ -2192,6 +2398,8 @@ int main(int argc, char **argv)
 
     App app;
     app.init(release);
+    pack::cleanUp(app.p.user);
+    app.packInstalled = pack::installed(app.p.user);
 
     std::string error;
     if (!win::open("TTA Launcher", 1120, 760, uiScale, error))
@@ -2225,6 +2433,8 @@ int main(int argc, char **argv)
         test.playSeconds = playSeconds;
         test.crashSeconds = crashSeconds;
         test.screensOnly = screensOnly;
+        test.pack = packFolder;
+        test.packRemove = packRemove;
         test.rebuildTest = rebuildTest;
 #ifdef _WIN32
         test.log = _wfopen((plat::path(test.shots) / L"selftest.log").c_str(), L"w");
@@ -2250,6 +2460,7 @@ int main(int argc, char **argv)
         app.pollCheck();
         app.pollBuild();
         app.pollUpdate();
+        app.pollPack();
         if (updateNow && app.updateStep == App::UpdateStep::Idle)
         {
             std::string version, tag;

@@ -144,7 +144,8 @@ namespace win
         glPixelStorei_ = proc<GlPixelStorei>("glPixelStorei");
         glReadBuffer_ = proc<GlReadBuffer>("glReadBuffer");
         SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED_DISPLAY(d), SDL_WINDOWPOS_CENTERED_DISPLAY(d));
-        SDL_ShowWindow(g_window);
+        if (!SDL_getenv("TTA_LAUNCHER_HIDDEN")) // the selftest, off the screen
+            SDL_ShowWindow(g_window);
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();

@@ -1684,6 +1684,19 @@ Boots 55-69 on the way there; boot 69 reaches the title screen with every defaul
 - **Mesh fingerprints per 64 bytes** (2026-12-28, was 512; mesh format 4): a lone 384-byte quad was a single block, which
   the game overwrites in part, so all the variants of one index scored 0 and the first was drawn. 51 terrain pieces could
   be mixed up; none was seen drawn at the arrival points tried.
+- **HD textures** (2026-12-30, issue #72). The engine replaces and upscales Texture::asset textures only, and tta_2d.cpp's
+  loader never set it: packs could not work and F2's texture upscaling did nothing (off and 4x identical). It sets it now
+  and gives each to TextureDump. The text canvas and the mist stay as they are: made at run time.
+  PCSX2's replacement names can be worked out offline: XXH3-64 of the texture's 256-byte GS blocks in raster order (the
+  texels, a byte each, when it is smaller than a block), XXH3-64 of the 16 or 256 CT32 palette entries, and TEX0's PSM,
+  TW, TH (the low 14 bits) and TCC. tools/tta_texture_names.py computes them from the disc's groups into the launcher's
+  table (launcher/src/texture_names.inc, checksums only); launcher/src/texture_pack.cpp converts a pack. IceBullet's pack
+  (2576 DXT5 at 4x, alpha as the GS has it): 2566 of its 2574 three-part names found, 2566 of the disc's 3555 textures.
+  As PNG 2.9 GB, 49 ms a file on the loader's threads; Helm's Deep's battle at 1920x1440 holds 60 with it. The pack is not ours to share.
+  The launcher writes BC7 DDS instead (BC3's colours carried into mode 5 blocks, within 2 of 255; the smaller levels
+  averaged and compressed): 1.8 GB, 28 s on 8 threads, 1 ms a file in the game. A little more of the pack shows at a
+  distance than with PNG, whose levels from the original's size down are the game's own.
+  Launcher test: TTA_LAUNCHER_HIDDEN=1, --selftest none --screens --pack <folder> [--pack-remove] --shots <dir>.
 
 ## Open
 
