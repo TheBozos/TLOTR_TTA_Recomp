@@ -4,8 +4,13 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.17] - 2026-12-30
+
 ### Fixed
 - The voices of the cutscenes and the sound of the movies no longer run ahead of the picture. A loading at a scene's start left them early for the rest of it: a third of a second in Idrial and Berethor's meeting, more than a second by the end of the opening movie.
+
+### Changed
+- Save states (F5) made with this version do not load in 0.1.16 and earlier. Older save states still load, and saves made at the game's save points are not affected.
 
 ## [0.1.16] - 2026-12-30
 
