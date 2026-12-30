@@ -92,6 +92,10 @@ namespace tta
         float g_timeFactor = 1.0f;
         uint32_t g_timeFrame = ~0u;
 
+        double g_pictureClock = 0.0;     // TTA_SOUND_SYNC: the category-1 steps given, added up
+        uint32_t g_pictureFrame = ~0u;
+        float g_syncCamera[16] = {};
+
         void elapsedTime(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0], mask = ctx->r[4].uw[0];
@@ -103,6 +107,7 @@ namespace tta
                 static auto last = std::chrono::steady_clock::time_point{};
                 const auto now = std::chrono::steady_clock::now();
                 g_timeFactor = 1.0f;
+                double cut = 0.0;
                 if (last != std::chrono::steady_clock::time_point{})
                 {
                     // The frame's measured seconds (*(0x3ba70c): fields x a field's time) against the host's fields.
@@ -113,12 +118,14 @@ namespace tta
                     if (seconds > cap * 1.05f)
                     {
                         g_timeFactor = cap / seconds;
+                        cut = seconds - cap;
                         if (trace)
                             std::printf("[tta:time] game frame %u: %.4f s counted, %.2f fields lived: scaled by %.3f%c", frame, seconds,
                                         hostFields, g_timeFactor, 10);
                     }
                 }
                 last = now;
+                holdSound(cut); // the voices wait for the picture
             }
             func_0x1dd4f8(rdram, ctx, rt);
             float value;
@@ -127,6 +134,11 @@ namespace tta
             {
                 value *= g_timeFactor;
                 std::memcpy(&ctx->f[0], &value, 4);
+            }
+            if (mask == 1u && frame != g_pictureFrame)
+            {
+                g_pictureFrame = frame;
+                g_pictureClock += value;
             }
             // TTA_TIME_TRACE=1: a category-1 step that is not the usual one.
             if (trace && mask == 1u)
@@ -176,6 +188,25 @@ namespace tta
 
     void setRealTime(bool on) { g_realTime = on; }
     bool realTime() { return g_realTime; }
+    void soundSyncCamera(const uint8_t *matrix) { std::memcpy(g_syncCamera, matrix, sizeof g_syncCamera); }
+    void soundSync(uint32_t gameFrame, const int16_t *pcm, size_t count, uint32_t moviePictures)
+    {
+        static const std::string prefix = [] { const char *p = std::getenv("TTA_SOUND_SYNC"); return std::string(p ? p : ""); }();
+        if (prefix.empty())
+            return;
+        static std::FILE *sound = std::fopen((prefix + ".pcm").c_str(), "wb"), *lines = std::fopen((prefix + ".txt").c_str(), "w");
+        static uint64_t samples = 0;
+        if (!sound || !lines)
+            return;
+        std::fwrite(pcm, 4, count, sound);
+        samples += count;
+        std::fprintf(lines, "%u %llu %.5f", gameFrame, static_cast<unsigned long long>(samples), g_pictureClock);
+        for (const float v : g_syncCamera)
+            std::fprintf(lines, " %.6g", v);
+        std::fprintf(lines, " %u%c", moviePictures, 10);
+        std::fflush(lines);
+        std::fflush(sound);
+    }
     void setWidescreen(bool on) { g_widescreen = on; }
     bool widescreen() { return g_widescreen; }
     void setSkippableLogos(bool on) { g_skippableLogos = on; }

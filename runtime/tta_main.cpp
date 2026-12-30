@@ -408,6 +408,7 @@ int main(int argc, char **argv)
                                {
                                    tta::audioState(a);
                                    tta::twoDState(a);
+                                   tta::audioClockState(a);
                                },
                                [] { return tta::audioUnsaveable(); }});
     std::string error;
@@ -439,6 +440,7 @@ int main(int argc, char **argv)
 #endif
     host.onFrame = [&](uint64_t f, const R5900Context *ctx)
     {
+        tta::soundFrameEnd(d.now());
         pacer.frameEnd();
         const auto hold = [](const std::atomic<uint64_t> &counter, uint64_t until)
         {
@@ -556,6 +558,11 @@ int main(int argc, char **argv)
     const bool sound = window && (!scripted || std::getenv("TTA_SCRIPTED_SOUND"));
     host.onAudio = [&](uint64_t frame, const int16_t *pcm, size_t count)
     {
+        {
+            uint32_t game = 0;
+            std::memcpy(&game, d.runtime().memory.ram() + 0x3b5720, 4);
+            tta::soundSync(game, pcm, count, host.libraries().mpeg.delivered);
+        }
         // TTA_AUDIO_RATE=1: the sound made, every 60 game frames: frames, samples, wall time (probe).
         if (static const bool rate = std::getenv("TTA_AUDIO_RATE") != nullptr; rate)
         {

@@ -409,6 +409,15 @@ the game's behaviour); its code is in the history before `8ade037`.
   callers; 0x1c4240 is called directly) scales each frame's elapsed times by the host's own fields since the last
   frame (at least one) over the measured seconds: 46 off steps on the walk -> 0. Scripted deterministic runs keep the
   console's count (the first battle's captures unchanged). The same leaps made the sound overflow (BozoEngine #111).
+- **Voices ahead of the picture** (2026-12-30, two players' reports). The other half of the leaps above: the picture's
+  step was cut to the time the PC lived, but AUDIOPF, clocked on the EE (audioProvider), was run through the whole leap
+  and the engine dropped the surplus (FreeHost::holdToHostTime). Whatever leapt while a stream played stayed as an
+  offset to its end. Measured against a TTA_DETERMINISTIC run (tools/tta_sound_sync.py on TTA_SOUND_SYNC=<prefix>'s
+  sound, camera and movie pictures): 334 ms ahead through Idrial's meeting (forest_9094), 267 ms growing to 1450 ms
+  over the opening movies. tta_audio.cpp's SoundClock now takes the time cut from the picture out of the driver's
+  clock too: 0-17 ms (at most a frame) in the film, also after fast forward, with TTA_STALL_EVERY=100 and across a save
+  state; -2 ms in the movies. The held time is the last field of the state's "tta" section (absent in older states: 0; a
+  version from before it refuses the newer states). TTA_SOUND_NO_HOLD=1: as before. Deterministic runs are unchanged.
 - **Stray shadow wedges** (2026-11-18, the user: "weird shadows from time to time"). Found from the user's state with
   an attack played (frames 9900-9940): a large straight-edged dark wedge of ground by a character close to the camera.
   The volumes were drawn at the type-18 pass, in the scene's traversal, and counted where the depth test passed
