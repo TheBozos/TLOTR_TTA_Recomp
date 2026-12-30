@@ -6,12 +6,15 @@
 //  - user commands: the game's go to the driver's handlers (submitCommand), the driver's to the handlers the game
 //    registered in libsif's table (sceSifSetCmdBuffer / sceSifAddCmdHandler), run one at a time as SIF interrupts.
 #include "tta_audio.h"
+#include "tta_port.h"
 
 #include "bozo/ee/kernel.h"
 #include "bozo/native/compiled_libraries.h"
 #include "tta_audio_modules.h"
 
+#include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -32,6 +35,38 @@ namespace tta
         constexpr uint32_t kSetSreg = 0x80000001u;
 
         std::unique_ptr<bozo::native::irx::CompiledLibraries> sound;
+
+        // The sound's clock: the EE's, less the time taken out of the picture. In real time a frame whose EE clock leapt
+        // (a disc wait the PC does not have) has its time step cut to what the PC lived (tta_port.cpp's elapsedTime). The
+        // driver used to be run through the whole leap all the same and the engine dropped the surplus, so a film that
+        // was loading as it began kept its voices ahead of the lips to its end (a third of a second in Idrial's). The
+        // driver now stands still for the time the picture was cut by. The cut is known one frame after the leap, so a
+        // leap waits a frame: the driver is given what the PC lived, and at the next frame's end what the cut left.
+        struct SoundClock
+        {
+            uint64_t held = 0;      // EE cycles taken out so far (saved: the driver's clock is that far behind the EE's)
+            uint64_t given = 0;     // the last time given to the driver
+            uint64_t frameGiven = 0; // the same at the last frame's end
+            uint64_t frameCycle = 0; // the EE's clock at the last frame's end
+            std::chrono::steady_clock::time_point frameAt{};
+            bool started = false, pictureRan = false;
+        } soundClock;
+
+        uint64_t soundTime(uint64_t cycle)
+        {
+            auto &c = soundClock;
+            const uint64_t due = std::max(c.given, cycle - std::min(cycle, c.held));
+            uint64_t time = due;
+            if (c.started && c.pictureRan && realTime())
+            {
+                const double field = bozo::port::kEeClockHz / 59.94;
+                const double lived = std::chrono::duration<double>(std::chrono::steady_clock::now() - c.frameAt).count() * bozo::port::kEeClockHz;
+                const uint64_t ceiling = c.frameGiven + static_cast<uint64_t>(std::max(field, lived) + field / 4.0);
+                const uint64_t settled = c.frameCycle - std::min(c.frameCycle, c.held); // due before this frame, its cut known
+                time = std::max({c.given, std::min(due, ceiling), settled});
+            }
+            return c.given = time;
+        }
         // TTA_AUDIO_TRACE=1: the commands each way and the handlers run, on stderr.
         const bool trace = [] { const char *v = std::getenv("TTA_AUDIO_TRACE"); return v && *v == '1'; }();
         bozo::libs::Libraries *libs = nullptr;
@@ -140,7 +175,7 @@ namespace tta
         sound->useReadyAudioCompletionsAfterImports();
         // AUDIOPF's start clears its buffers with its own byte-wise memset, more than the default root call allows.
         sound->setRootCallBudget(50000000);
-        libraries.audioProvider = [](uint64_t cycle) { return sound->advanceTo(cycle); };
+        libraries.audioProvider = [](uint64_t cycle) { return sound->advanceTo(soundTime(cycle)); };
         libraries.addResumeKind(kResumeDeliverEnd, deliverEnd);
         libraries.sif.transfer = [](uint32_t address, const uint8_t *bytes, uint32_t count)
         { sound->writeBuffer(address, bytes, count); };
@@ -201,6 +236,35 @@ namespace tta
     {
         sound->serialize(a);
         bozo::state::fields(a, pending, delivering, gameGp);
+    }
+
+    void audioClockState(bozo::state::Archive &a)
+    {
+        if (a.loading())
+            soundClock = {};
+        // A state from before the clock was held: the driver's is the EE's.
+        if (!a.loading() || a.sectionLeft())
+            bozo::state::fields(a, soundClock.held);
+    }
+
+    void holdSound(double seconds)
+    {
+        soundClock.pictureRan = true;
+        // TTA_SOUND_NO_HOLD=1: the driver run through the leaps, as before (to compare).
+        static const bool off = std::getenv("TTA_SOUND_NO_HOLD") != nullptr;
+        if (off)
+            soundClock.pictureRan = false;
+        else
+            soundClock.held += static_cast<uint64_t>(seconds * bozo::port::kEeClockHz);
+    }
+
+    void soundFrameEnd(uint64_t cycle)
+    {
+        soundClock.frameCycle = cycle;
+        soundClock.frameGiven = soundClock.given;
+        soundClock.frameAt = std::chrono::steady_clock::now();
+        soundClock.started = true;
+        soundClock.pictureRan = false;
     }
 
     std::string audioUnsaveable() { return sound ? sound->unsaveable() : std::string(); }

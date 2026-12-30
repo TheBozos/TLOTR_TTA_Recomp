@@ -14,5 +14,10 @@ namespace tta
     void installAudioOverrides(bozo::port::Registry &registry);
     // Save states: the driver's host (IOP memory, tasks, mixer, libsd) and the commands waiting for the game.
     void audioState(bozo::state::Archive &a);
+    void audioClockState(bozo::state::Archive &a); // the section's last field: how far the sound's clock was held back
+    // The sound's clock keeps with the picture's (real time only; tta_audio.cpp's SoundClock). holdSound: this frame's time
+    // step was cut by so many seconds (0: not cut); soundFrameEnd: a frame ended, its sound made, at that EE cycle.
+    void holdSound(double seconds);
+    void soundFrameEnd(uint64_t cycle);
     std::string audioUnsaveable(); // non-empty: why a save must wait
 }

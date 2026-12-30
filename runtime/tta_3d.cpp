@@ -1816,6 +1816,8 @@ namespace tta
                 std::memcpy(rdram + ((dims + 0x28) & kMask), &wide, 4);
             }
             func_0x2111f8(rdram, ctx, rt);
+            if (rc)
+                soundSyncCamera(rdram + ((rc + 0x1a0) & kMask));
             if (widen)
             {
                 std::memcpy(rdram + ((dims + 0x28) & kMask), &kept, 4);
