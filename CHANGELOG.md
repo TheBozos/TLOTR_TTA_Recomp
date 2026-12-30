@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-30
+
 ### Added
 - manbarney-code in the Special Thanks of the settings window (F2) and the pause menu's PC Options.
 - HD textures (#72): the launcher has a new HD textures tab. Unpack a texture pack made for PCSX2 (USA version), press "Add a pack" and choose its folder: the launcher prepares it and the game uses it. "Texture pack" in the settings window (F2, Video) switches it on and off, and "Remove the pack" in the launcher deletes it. No pack comes with the game.
